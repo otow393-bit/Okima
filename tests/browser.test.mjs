@@ -101,7 +101,7 @@ test("admin save & draft", async () => {
 });
 for (const [url, selector] of [
   ["/admin/users", ".box"],
-  ["/account", "input[name=name]"],
+  ["/account", ".account-dashboard"],
   ["/history", "main p"],
   ["/admin", "details"],
   ["/anime/s1", ".detail"],
@@ -114,6 +114,15 @@ for (const [url, selector] of [
       320,
     );
   });
+test("mobile account edit opens profile settings", async () => {
+  await visit("/account", ".account-dashboard");
+  assert.equal(await p.locator("input[name=name]").count(), 0);
+  await p.locator(".account-edit").click();
+  await p.locator("input[name=name]").waitFor();
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 320);
+  await p.locator(".account-edit").click();
+  assert.equal(await p.locator("input[name=name]").count(), 0);
+});
 test("no browser or HTTP errors", () => assert.deepEqual(errors, []));
 
 test("admin logout preserves ordinary account", async () => {
