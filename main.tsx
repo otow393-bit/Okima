@@ -687,18 +687,21 @@ function AvatarEditor() {
  {me.profile.avatar&&<button type="button" disabled={busy} onClick={()=>save(true)}>{t("حذف عکس","Remove photo","حذف الصورة")}</button>}</div>;
 }
 function Account() {
- const [rows] = useLoad("history"), [catalog] = useLoad("list"), [editing,setEditing] = state(false), [auto,setAuto] = state(me.profile.auto !== false), [busy,setBusy] = state(false);
+ const [rows] = useLoad("history"), [catalog] = useLoad("list"), [editing,setEditing] = state(false);
+ const settingsRef = useRef<HTMLDivElement>(null);
+ effect(()=>{if(!editing)return; const frame=requestAnimationFrame(()=>settingsRef.current?.scrollIntoView({block:"start",behavior:"auto"}));return ()=>cancelAnimationFrame(frame);},[editing]);
  const recent = Array.isArray(rows) ? rows.find((x:Row)=>x.duration>0 && x.pos/x.duration<.96) : null;
  const cover = recent && (recent.cover || (Array.isArray(catalog) && catalog.find((x:Row)=>x.id===recent.show)?.cover));
  return <section className="account-dashboard">
- <div className="account-identity"><button type="button" className="account-avatar" aria-label={t("تغییر عکس پروفایل","Change profile photo","تغيير الصورة")} onClick={()=>setEditing(!editing)}><ProfileAvatar value={me.profile.avatar}/></button><strong>{me.profile.name || me.email.split("@")[0]}</strong><button className="account-edit" aria-label={t("ویرایش حساب","Edit account","تعديل الحساب")} onClick={()=>setEditing(!editing)}><AccountIcon name="edit"/></button></div>
+ <div className="account-identity"><button type="button" className="account-avatar" aria-label={t("تغییر عکس پروفایل","Change profile photo","تغيير الصورة")} onClick={()=>setEditing(!editing)}><ProfileAvatar value={me.profile.avatar}/></button><strong>{me.profile.name || me.email.split("@")[0]}</strong><button type="button" className="account-edit" aria-expanded={editing} aria-controls="account-profile-settings" style={{minWidth:44,minHeight:44,touchAction:"manipulation"}} aria-label={t("ویرایش حساب","Edit account","تعديل الحساب")} onClick={()=>setEditing(!editing)}><AccountIcon name="edit"/></button></div>
+ {editing && <div id="account-profile-settings" ref={settingsRef} className="account-settings" style={{scrollMarginTop:90}}><button type="button" onClick={()=>setEditing(false)} style={{minHeight:44,touchAction:"manipulation"}}>{t("بستن ویرایش","Close editor","إغلاق التعديل")}</button><AccountSettings/></div>}
  <div className="account-tiles"><a className="account-tile saved" href="/browse?saved=1"><AccountIcon name="bookmark"/><strong>{t("فهرست من","My list","قائمتي")}</strong></a><a className="account-tile history" href="/history"><AccountIcon name="history"/><strong>{t("تاریخچه","History","السجل")}</strong></a></div>
  <div className="account-section-title"><strong>{t("ادامه تماشا","Continue watching","متابعة المشاهدة")}</strong><a href="/history" aria-label={t("تاریخچه","History","السجل")}><AccountIcon name="chevron"/></a></div>
  {recent ? <a className="account-resume" href={"/watch/"+recent.show+"/"+recent.media}><div className="account-thumb"><Art src={cover}/><span><AccountIcon name="play"/></span></div><div><strong>{recent.title}</strong><small>{t("قسمت","Episode","الحلقة")} {recent.ep}</small><progress max={recent.duration} value={recent.pos}/></div></a> : <div className="account-empty">{!rows ? t("در حال بارگذاری…","Loading…","جار التحميل…") : rows.failure ? rows.failure : t("هنوز تماشایی برای ادامه وجود ندارد.","Nothing to resume yet.","لا توجد مشاهدة للمتابعة.")}</div>}
- <div className="account-options"><label className="account-option"><AccountIcon name="play"/><span>{t("پخش خودکار","Autoplay","تشغيل تلقائي")}</span><input className="account-switch" type="checkbox" checked={auto} disabled={busy} onChange={async e=>{const next=e.target.checked;setBusy(true);try{const data:Row={auto:next};for(const k of ["name","avatar","quality","audio","sub","speed"])if(me.profile[k]!=null)data[k]=String(me.profile[k]);await api("account",data);me.profile.auto=next;setAuto(next);}catch(err){toast(error);}finally{setBusy(false);}}}/></label>
+ <div className="account-options">
  <label className="account-option"><AccountIcon name="globe"/><span>{t("زبان سایت","Language","اللغة")}</span><select aria-label="Language" value={lang} onChange={e=>{localStorage.setItem("language",e.target.value);location.reload();}}><option value="fa">فارسی</option><option value="en">English</option><option value="ar">العربية</option></select></label>
  <form method="post" action="/api/logout"><button className="account-option"><AccountIcon name="logout"/><span>{t("خروج از حساب","Sign out","تسجيل الخروج")}</span><AccountIcon name="chevron"/></button></form></div>
- {editing && <div className="account-settings"><AccountSettings/></div>}
+
  </section>;
 }
 function AccountSettings() {
@@ -713,41 +716,13 @@ function AccountSettings() {
           e.preventDefault();
           await api("account", {
             ...Object.fromEntries(new FormData(e.currentTarget)),
-            auto: e.currentTarget.auto.checked,
           });
           location.reload();
         }}
       >
-        {Object.entries({
-          name: t("نام نمایشی", "Name", "الاسم"),
-          quality: t(
-            "کیفیت پخش HLS (مثلاً 720)",
-            "HLS quality e.g. 720",
-            "جودة HLS",
-          ),
-          audio: t("زبان صدا (مثلاً ja)", "Audio e.g. ja", "لغة الصوت"),
-          sub: t("زبان زیرنویس (مثلاً fa)", "Subtitle e.g. fa", "لغة الترجمة"),
-          speed: t("سرعت پخش", "Speed", "السرعة"),
-        }).map(([k, v]) => (
-          <label key={k}>
-            {v}
-            <input
-              name={k}
-              type={k === "speed" ? "number" : "text"}
-              min=".5"
-              max="3"
-              step=".25"
-              defaultValue={me.profile[k]}
-            />
-          </label>
-        ))}
         <label>
-          <input
-            type="checkbox"
-            name="auto"
-            defaultChecked={me.profile.auto !== false}
-          />{" "}
-          {t("پخش خودکار قسمت بعدی", "Autoplay next", "تشغيل التالي تلقائياً")}
+          {t("نام نمایشی", "Name", "الاسم")}
+          <input name="name" type="text" defaultValue={me.profile.name || ""}/>
         </label>
         <button className="primary">{t("ذخیره", "Save", "حفظ")}</button>
       </form>
