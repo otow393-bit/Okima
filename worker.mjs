@@ -217,6 +217,7 @@ async function route(req, env) {
   if (!uid) return json({}, 401);
   if (p.startsWith("/api/play/")) return stream(req, env, db, key, p);
   if (p.startsWith("/api/image/")) {
+    if (p.split("/").pop().startsWith("avatar:")) return json({},404);
     const img = await db.one(
       "SELECT * FROM images WHERE id=?",
       p.split("/").pop(),
@@ -241,6 +242,27 @@ async function route(req, env) {
   )
     return json({}, 429);
 
+  if (p === "/api/avatar") {
+    const imageId = "avatar:" + uid;
+    if (!post) {
+      const img = await db.one("SELECT bytes FROM images WHERE id=?", imageId);
+      return img ? new Response(new Uint8Array(img.bytes), {headers:{"Content-Type":"image/jpeg","Cache-Control":"private,no-store","X-Content-Type-Options":"nosniff"}}) : json({},404);
+    }
+    const profile = JSON.parse((await db.one("SELECT data FROM profile WHERE id=?",uid))?.data || "{}");
+    if (req.headers.get("Content-Type") === "application/json") {
+      const body = await req.json().catch(()=>null);
+      if (body?.remove !== true) return json({},400);
+      delete profile.avatar;
+      await db.batch([db.stmt("DELETE FROM images WHERE id=?",imageId),db.stmt("INSERT OR REPLACE INTO profile VALUES(?,?)",uid,JSON.stringify(profile))]);
+    } else {
+      if(req.headers.get("Content-Type") !== "image/jpeg" || Number(req.headers.get("Content-Length")) > 250000) return json({},400);
+      const bytes=await req.arrayBuffer(), a=new Uint8Array(bytes);
+      if(a.length<4 || a.length>250000 || a[0]!==255 || a[1]!==216 || a[a.length-2]!==255 || a[a.length-1]!==217) return json({},400);
+      profile.avatar="/api/avatar";
+      await db.batch([db.stmt("INSERT OR REPLACE INTO images VALUES(?,?,?)",imageId,"image/jpeg",bytes),db.stmt("INSERT OR REPLACE INTO profile VALUES(?,?)",uid,JSON.stringify(profile))]);
+    }
+    return json({ok:true});
+  }
   if (p === "/api/admin/image" && post) {
     const mime = req.headers.get("Content-Type"),
       id = uuid();
@@ -313,12 +335,14 @@ async function route(req, env) {
           ),
         ),
       );
+      if (b.action === "remove") await db.run("DELETE FROM images WHERE id=?", "avatar:"+uid);
       return ok();
     }
+    const previous = JSON.parse((await db.one("SELECT data FROM profile WHERE id=?",uid))?.data || "{}");
     await db.run(
       "INSERT OR REPLACE INTO profile VALUES(?,?)",
       uid,
-      JSON.stringify(b),
+      JSON.stringify({...previous,...b}),
     );
     return ok();
   }

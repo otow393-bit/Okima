@@ -674,12 +674,24 @@ function AccountIcon({name}: {name:string}) {
  const paths: Record<string,string> = {home:"M3 10 12 3l9 7v11h-6v-7H9v7H3Z",search:"M21 21l-6-6 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",list:"M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1",user:"M20 21H4v-2a8 8 0 0 1 16 0ZM12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8",bookmark:"M6 3h12v18l-6-4-6 4Z",history:"M3 11a9 9 0 1 1 3 7M3 4v7h7M12 7v5l4 2",edit:"M4 20l5-1L20 8l-5-5L4 14ZM13 5l5 5",play:"M8 5l12 7-12 7Z",globe:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20",logout:"M10 3H4v18h6M10 12h12m-5-5 5 5-5 5",chevron:"M15 5l-7 7 7 7"};
  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>;
 }
+function ProfileAvatar({value}: {value?: string}) {
+ return value === "/api/avatar" ? <img className="profile-avatar-image" src={value} alt=""/> : <>{value || <AccountIcon name="user"/>}</>;
+}
+function AvatarEditor() {
+ const [source,setSource]=state<HTMLImageElement|null>(null), [zoom,setZoom]=state(1), [x,setX]=state(0), [y,setY]=state(0), [busy,setBusy]=state(false);
+ const canvas=useRef<HTMLCanvasElement>(null);
+ effect(()=>{if(!source || !canvas.current)return; const c=canvas.current.getContext("2d"); if(!c)return; const scale=Math.max(320/source.width,320/source.height)*zoom; const w=source.width*scale,h=source.height*scale; c.fillStyle="#222";c.fillRect(0,0,320,320);c.drawImage(source,(320-w)*(x+1)/2,(320-h)*(y+1)/2,w,h);},[source,zoom,x,y]);
+ async function save(remove=false){setBusy(true);try{const body=remove?undefined:await new Promise<Blob|null>(resolve=>canvas.current?.toBlob(resolve,"image/jpeg",.86));if(!remove&&!body)throw Error();const r=await fetch("/api/avatar",{method:"POST",headers:{"Content-Type":remove?"application/json":"image/jpeg"},body:remove?JSON.stringify({remove:true}):body});if(!r.ok)throw Error();location.reload();}catch{toast(error);setBusy(false);}}
+ return <div className="avatar-editor"><label>{t("انتخاب عکس پروفایل","Choose profile photo","اختيار صورة الحساب")}<input type="file" accept="image/*" disabled={busy} onChange={async e=>{const file=e.target.files?.[0];if(!file)return; if(file.size>25000000){toast(error);return;}const url=URL.createObjectURL(file);try{const img=new Image();img.src=url;await img.decode();setSource(img);setZoom(1);setX(0);setY(0);}catch{toast(error);}finally{URL.revokeObjectURL(url);}}}/></label>
+ {source&&<><canvas ref={canvas} width={320} height={320}/>{[[t("بزرگنمایی","Zoom","تكبير"),zoom,setZoom,1,3],[t("افقی","Horizontal","أفقي"),x,setX,-1,1],[t("عمودی","Vertical","عمودي"),y,setY,-1,1]].map(([label,value,set,min,max])=><label key={String(label)}>{String(label)}<input type="range" min={Number(min)} max={Number(max)} step=".01" value={Number(value)} onChange={e=>(set as (v:number)=>void)(Number(e.target.value))}/></label>)}<button type="button" className="primary" disabled={busy} onClick={()=>save()}>{t("ذخیره عکس","Save photo","حفظ الصورة")}</button></>}
+ {me.profile.avatar&&<button type="button" disabled={busy} onClick={()=>save(true)}>{t("حذف عکس","Remove photo","حذف الصورة")}</button>}</div>;
+}
 function Account() {
  const [rows] = useLoad("history"), [catalog] = useLoad("list"), [editing,setEditing] = state(false), [auto,setAuto] = state(me.profile.auto !== false), [busy,setBusy] = state(false);
  const recent = Array.isArray(rows) ? rows.find((x:Row)=>x.duration>0 && x.pos/x.duration<.96) : null;
  const cover = recent && (recent.cover || (Array.isArray(catalog) && catalog.find((x:Row)=>x.id===recent.show)?.cover));
  return <section className="account-dashboard">
- <div className="account-identity"><div className="account-avatar">{me.profile.avatar || <AccountIcon name="user"/>}</div><strong>{me.profile.name || me.email.split("@")[0]}</strong><button className="account-edit" aria-label={t("ویرایش حساب","Edit account","تعديل الحساب")} onClick={()=>setEditing(!editing)}><AccountIcon name="edit"/></button></div>
+ <div className="account-identity"><button type="button" className="account-avatar" aria-label={t("تغییر عکس پروفایل","Change profile photo","تغيير الصورة")} onClick={()=>setEditing(!editing)}><ProfileAvatar value={me.profile.avatar}/></button><strong>{me.profile.name || me.email.split("@")[0]}</strong><button className="account-edit" aria-label={t("ویرایش حساب","Edit account","تعديل الحساب")} onClick={()=>setEditing(!editing)}><AccountIcon name="edit"/></button></div>
  <div className="account-tiles"><a className="account-tile saved" href="/browse?saved=1"><AccountIcon name="bookmark"/><strong>{t("فهرست من","My list","قائمتي")}</strong></a><a className="account-tile history" href="/history"><AccountIcon name="history"/><strong>{t("تاریخچه","History","السجل")}</strong></a></div>
  <div className="account-section-title"><strong>{t("ادامه تماشا","Continue watching","متابعة المشاهدة")}</strong><a href="/history" aria-label={t("تاریخچه","History","السجل")}><AccountIcon name="chevron"/></a></div>
  {recent ? <a className="account-resume" href={"/watch/"+recent.show+"/"+recent.media}><div className="account-thumb"><Art src={cover}/><span><AccountIcon name="play"/></span></div><div><strong>{recent.title}</strong><small>{t("قسمت","Episode","الحلقة")} {recent.ep}</small><progress max={recent.duration} value={recent.pos}/></div></a> : <div className="account-empty">{!rows ? t("در حال بارگذاری…","Loading…","جار التحميل…") : rows.failure ? rows.failure : t("هنوز تماشایی برای ادامه وجود ندارد.","Nothing to resume yet.","لا توجد مشاهدة للمتابعة.")}</div>}
@@ -694,6 +706,7 @@ function AccountSettings() {
   return (
     <>
       <h2>{me.email}</h2>
+      <AvatarEditor/>
       <form
         className="stack"
         onSubmit={async (e) => {
@@ -707,11 +720,6 @@ function AccountSettings() {
       >
         {Object.entries({
           name: t("نام نمایشی", "Name", "الاسم"),
-          avatar: t(
-            "تصویر پروفایل (ایموجی)",
-            "Avatar (emoji)",
-            "الصورة الرمزية",
-          ),
           quality: t(
             "کیفیت پخش HLS (مثلاً 720)",
             "HLS quality e.g. 720",
@@ -1373,7 +1381,7 @@ function App() {
 
         {user.email && (
           <a href="/account">
-            {user.profile.avatar}{" "}
+            <span className="header-avatar"><ProfileAvatar value={user.profile.avatar}/></span>{" "}
             {user.profile.name || t("حساب من", "Account", "الحساب")}
           </a>
         )}
