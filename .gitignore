@@ -1,0 +1,14 @@
+node_modules
+.wrangler
+.env*
+.dev.vars*
+*.sqlite*
+*.log
+__pycache__
+
+dist/
+*.zip
+*.pem
+*.pickle
+credentials*.json
+token.json

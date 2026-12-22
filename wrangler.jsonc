@@ -1,0 +1,9 @@
+{
+ "name":"okima",
+ "main":"worker.mjs",
+ "triggers":{"crons":["* * * * *"]},
+ "compatibility_date":"2025-12-01",
+ "assets":{"directory":"./dist","binding":"ASSETS","not_found_handling":"single-page-application","run_worker_first":["/api/*"]},
+ "vars":{"MEMBERS_ONLY":"on","AUTO_PUBLISH":"off","AUTO_IMPORT":"off","ORIGIN":"https://anime.example.com","FOLDER_ID":"REPLACE_WITH_FOLDER_ID"},
+ "d1_databases":[{"binding":"DB","database_name":"okima","database_id":"REPLACE_WITH_DATABASE_ID"}]
+}

@@ -1,0 +1,101 @@
+{
+  "One Piece": {
+    "name": "One Piece",
+    "title": "وان پیس",
+    "info": "ماجراجویی • اکشن • ۱۹۹۹",
+    "desc": "لوفی با کلاه حصیری و رؤیای پادشاهی دزدان دریایی راهی دریا می‌شود. در جست‌وجوی گنج افسانه‌ای وان پیس، هر جزیره پای یک دوست یا دشمن تازه را به سفرش باز می‌کند.",
+    "movie": false,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21-ELSYx3yMPcKM.jpg",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/21-wf37VakJmZqs.jpg"
+  },
+  "Demon Slayer": {
+    "name": "Demon Slayer",
+    "title": "شیطان‌کش",
+    "info": "اکشن • فانتزی",
+    "desc": "تانجیرو به‌دنبال راهی برای برگرداندن خواهرش به دنیای انسان‌هاست.",
+    "movie": false,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101922-WBsBl0ClmgYL.jpg",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/101922-33MtJGsUSxga.jpg"
+  },
+  "Frieren": {
+    "name": "Frieren",
+    "title": "فریرن",
+    "info": "فانتزی • ماجراجویی",
+    "desc": "جادوگری کهن‌سال مسیر سفر دوستان قدیمی‌اش را دوباره طی می‌کند.",
+    "movie": false,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-qQTzQnEJJ3oB.jpg",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/154587-ivXNJ23SM1xB.jpg"
+  },
+  "Attack on Titan": {
+    "name": "Attack on Titan",
+    "title": "حمله به تایتان",
+    "info": "اکشن • درام",
+    "desc": "با شکستن دیوار شهر، زندگی ارن و دوستانش برای همیشه تغییر می‌کند.",
+    "movie": false,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx16498-buvcRTBx4NSm.jpg",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/16498-8jpFCOcDmneX.jpg"
+  },
+  "Naruto": {
+    "name": "Naruto",
+    "title": "ناروتو",
+    "info": "ماجراجویی • اکشن",
+    "desc": "نینجایی جوان آرزو دارد روزی رهبری روستای خود را به دست بگیرد.",
+    "movie": false,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20-dE6UHbFFg1A5.jpg",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/20-HHxhPj5JD13a.jpg"
+  },
+  "Death Note": {
+    "name": "Death Note",
+    "title": "دفترچهٔ مرگ",
+    "info": "معمایی • جنایی",
+    "desc": "یک دفترچه با قدرتی مرگبار به دست لایت می‌افتد.",
+    "movie": false,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1535-kUgkcrfOrkUM.jpg",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/1535.jpg"
+  },
+  "Dragon Ball": {
+    "name": "Dragon Ball",
+    "title": "دراگون بال",
+    "info": "ماجراجویی • کمدی",
+    "desc": "گوکو و بولما در جست‌وجوی هفت گوی اژدها همسفر می‌شوند.",
+    "movie": false,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx223-scE5uJfXqqj8.png",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/223-vyRuUBBYfcUb.jpg"
+  },
+  "Hunter x Hunter": {
+    "name": "Hunter x Hunter",
+    "title": "هانتر × هانتر",
+    "info": "ماجراجویی",
+    "desc": "گون برای پیدا کردن پدرش وارد آزمون شکارچی‌ها می‌شود.",
+    "movie": false,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx11061-y5gsT1hoHuHw.png",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/11061-8WkkTZ6duKpq.jpg"
+  },
+  "Your Name": {
+    "name": "Your Name",
+    "title": "نام تو",
+    "info": "سینمایی • عاشقانه",
+    "desc": "دو نوجوان که در دو شهر دور از هم زندگی می‌کنند، گاهی در بدن یکدیگر بیدار می‌شوند.",
+    "movie": true,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21519-SUo3ZQuCbYhJ.png",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/21519-1ayMXgNlmByb.jpg"
+  },
+  "Spirited Away": {
+    "name": "Spirited Away",
+    "title": "شهر اشباح",
+    "info": "سینمایی • فانتزی",
+    "desc": "چیهیرو برای نجات پدر و مادرش وارد دنیای ارواح می‌شود.",
+    "movie": true,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx199-sWefXJvXkDOb.jpg",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/199-Sm2RU5PSqw7T.jpg"
+  },
+  "Howl's Moving Castle": {
+    "name": "Howl's Moving Castle",
+    "title": "قلعهٔ متحرک هاول",
+    "info": "سینمایی • فانتزی",
+    "desc": "سوفی برای رهایی از طلسمی عجیب به قلعهٔ هاول پناه می‌برد.",
+    "movie": true,
+    "cover": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx431-o8Lj3XkjHm2k.jpg",
+    "banner": "https://s4.anilist.co/file/anilistcdn/media/anime/banner/431-fLBlvTgdqLCz.jpg"
+  }
+}

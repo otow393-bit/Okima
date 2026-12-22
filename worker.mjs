@@ -1,0 +1,724 @@
+import { ownerAction, isOwner } from "./admin-auth.mjs";
+import { art, search } from "./anime.mjs";
+const cookie = (name, value, age) =>
+  "__Host-" +
+  name +
+  "=" +
+  value +
+  "; Path=/; Max-Age=" +
+  age +
+  "; Secure; HttpOnly; SameSite=Lax";
+const json = (value, status = 200) =>
+  Response.json(value, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+function redirect(url, ...cookies) {
+  const headers = new Headers({
+    Location: url,
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+  });
+  cookies.forEach((c) => headers.append("Set-Cookie", c));
+  return new Response(null, { status: 303, headers });
+}
+async function requestJSON(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) throw Error("upstream error");
+  return r.json();
+}
+const random = () => crypto.randomUUID() + crypto.randomUUID();
+async function digest(key) {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(key),
+  );
+  return Array.from(new Uint8Array(bytes), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+async function route(req, env) {
+  const url = new URL(req.url),
+    p = url.pathname;
+  if (!p.startsWith("/api/")) return env.ASSETS.fetch(req);
+  if (url.origin !== env.ORIGIN) return json({ error: "ORIGIN" }, 403);
+  const cookies = Object.fromEntries(
+    (req.headers.get("Cookie") || "").split("; ").map((v) => v.split("=")),
+  );
+  const sid = cookies["__Host-okima"];
+  const db = database(env),
+    q = Object.fromEntries(url.searchParams),
+    post = req.method === "POST";
+  if (
+    req.method !== "GET" &&
+    (!post || req.headers.get("Origin") !== env.ORIGIN)
+  )
+    return json({}, 403);
+  if (
+    p === "/api/mirror" &&
+    post &&
+    env.MIRROR_SECRET &&
+    req.headers.get("Authorization") === "Bearer " + env.MIRROR_SECRET
+  ) {
+    const { folder } = await req.json();
+    const root = env.FOLDER_ID.split(",")
+      .map((x) => x.trim())
+      .find((x) => x === folder);
+    const row = root
+      ? { root, parent: root, dir: "" }
+      : await db.one(
+          "SELECT s.source parent,d.root,d.dir,d.show FROM shows s JOIN dirs d ON d.id=s.source WHERE s.source=?",
+          folder,
+        );
+    if (
+      !row ||
+      !env.FOLDER_ID.split(",")
+        .map((x) => x.trim())
+        .includes(row.root)
+    )
+      return json({}, 404);
+    if (
+      await db.one(
+        "SELECT id FROM jobs WHERE task LIKE 'scan:%' AND json_extract(data,'$.root')=?",
+        row.root,
+      )
+    )
+      return json({ busy: true }, 409);
+    await enqueue(db, "scan:" + row.parent, {
+      ...row,
+      partial: true,
+      stamp: now(),
+    });
+    return json({ queued: true }, 202);
+  }
+  const callback = env.ORIGIN + "/api/callback";
+  if (p === "/api/login") {
+    const state = random();
+    const params = new URLSearchParams({
+      client_id: env.GOOGLE_ID,
+      redirect_uri: callback,
+      response_type: "code",
+      scope: "openid email",
+      state,
+      prompt: "select_account",
+    });
+    return redirect(
+      "https://accounts.google.com/o/oauth2/v2/auth?" + params,
+      cookie("state", state, 600),
+    );
+  }
+  if (p === "/api/callback") {
+    const code = url.searchParams.get("code");
+    if (
+      !code ||
+      !cookies["__Host-state"] ||
+      url.searchParams.get("state") !== cookies["__Host-state"]
+    )
+      return json({}, 403);
+    const token = await requestJSON("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      body: new URLSearchParams({
+        client_id: env.GOOGLE_ID,
+        client_secret: env.GOOGLE_SECRET,
+        redirect_uri: callback,
+        code,
+        grant_type: "authorization_code",
+      }),
+    });
+    const user = await requestJSON(
+      "https://openidconnect.googleapis.com/v1/userinfo",
+      { headers: { Authorization: "Bearer " + token.access_token } },
+    );
+    if (!user.sub || !user.email || user.email_verified !== true)
+      return json({}, 403);
+    const value = random();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO members(id,email) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email",
+      ).bind(user.sub, user.email),
+      env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(Date.now()),
+      env.DB.prepare(
+        "INSERT INTO sessions(key,member,expires) VALUES (?,?,?)",
+      ).bind(await digest(value), user.sub, Date.now() + 604800000),
+    ]);
+    await db.run(
+      "INSERT OR REPLACE INTO devices VALUES(?,?)",
+      await digest(value),
+      (req.headers.get("User-Agent") || "").slice(0, 220),
+    );
+    return redirect(
+      "/",
+      cookie("state", "", 0),
+      cookie("okima", value, 604800),
+    );
+  }
+  if (
+    p === "/api/logout" &&
+    req.method === "POST" &&
+    req.headers.get("Origin") === env.ORIGIN
+  ) {
+    if (sid)
+      await env.DB.prepare("DELETE FROM sessions WHERE key=?")
+        .bind(await digest(sid))
+        .run();
+    return redirect("/", cookie("okima", "", 0));
+  }
+  const adminToken = cookies["__Host-okima-owner"];
+  if (p === "/api/owner/login" || p === "/api/owner/logout")
+    return ownerAction(req, env, db, adminToken, p.endsWith("/logout"));
+  const management = p.startsWith("/api/admin/");
+  const owner =
+    (management || p.startsWith("/api/image/")) &&
+    (await isOwner(db, env, adminToken));
+  const user = sid
+    ? await env.DB.prepare(
+        "SELECT email,id FROM members JOIN sessions ON members.id=sessions.member WHERE sessions.key=? AND sessions.expires>? AND blocked=0",
+      )
+        .bind(await digest(sid), Date.now())
+        .first()
+    : null;
+
+  const uid = owner ? "owner:local" : user?.id,
+    key = sid ? await digest(sid) : "";
+  const membership = user
+    ? await db.one("SELECT role FROM roles WHERE id=?", user.id)
+    : null;
+  const role = owner
+    ? "owner"
+    : membership?.role === "editor"
+      ? "editor"
+      : user
+        ? "member"
+        : "guest";
+  const admin = owner || role === "editor";
+  if (p === "/api/admin/session")
+    return json({ admin, role, email: owner ? null : user?.email });
+  if (management && !admin) return json({}, 403);
+  if (
+    uid &&
+    env.MEMBERS_ONLY === "on" &&
+    !owner &&
+    !membership &&
+    uid !== env.ADMIN_SUB
+  )
+    return p === "/api/me" ? json({ pending: true }) : json({}, 403);
+  if (p === "/api/me")
+    return json({
+      email: user?.email,
+      role: user ? "member" : "guest",
+      admin: false,
+      profile: uid
+        ? JSON.parse(
+            (await db.one("SELECT data FROM profile WHERE id=?", uid))?.data ||
+              "{}",
+          )
+        : null,
+    });
+  if (!uid) return json({}, 401);
+  if (p.startsWith("/api/play/")) return stream(req, env, db, key, p);
+  if (p.startsWith("/api/image/")) {
+    const img = await db.one(
+      "SELECT * FROM images WHERE id=?",
+      p.split("/").pop(),
+    );
+    return img
+      ? new Response(new Uint8Array(img.bytes), {
+          headers: {
+            "Content-Type": img.mime,
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private,max-age=3600",
+          },
+        })
+      : json({}, 404);
+  }
+  if (
+    (
+      await db.one(
+        "INSERT INTO limits VALUES(?,1) ON CONFLICT(k) DO UPDATE SET n=n+1 RETURNING n",
+        Math.floor(now() / 60000) + ":" + uid,
+      )
+    ).n > 180
+  )
+    return json({}, 429);
+
+  if (p === "/api/admin/image" && post) {
+    const mime = req.headers.get("Content-Type"),
+      id = uuid();
+    if (!["image/jpeg", "image/png", "image/webp"].includes(mime))
+      return json({}, 400);
+    const bytes = await req.arrayBuffer();
+    if (bytes.byteLength > 1200000) return json({}, 413);
+    await db.run("INSERT INTO images VALUES(?,?,?)", id, mime, bytes);
+    return json({ url: "/api/image/" + id });
+  }
+  if (
+    post &&
+    (!req.headers.get("Content-Type")?.startsWith("application/json") ||
+      Number(req.headers.get("Content-Length")) > 48000)
+  )
+    return json({}, 400);
+  const b = post ? await req.json().catch(() => null) : {};
+  if (!b || typeof b !== "object") return json({}, 400);
+  const id = String(b.id || q.id || ""),
+    ok = () => json({ ok: true }),
+    log = () =>
+      db.run(
+        "INSERT INTO audit VALUES(?,?,?,?)",
+        now(),
+        uid,
+        p,
+        id.slice(0, 150),
+      );
+  if (p === "/api/account" && post) {
+    if (
+      Object.entries(b).some(
+        ([k, v]) =>
+          ![
+            "action",
+            "name",
+            "avatar",
+            "quality",
+            "audio",
+            "sub",
+            "speed",
+            "auto",
+          ].includes(k) ||
+          !(typeof v === "string" || typeof v === "boolean") ||
+          String(v).length > 90,
+      )
+    )
+      return json({}, 400);
+    if (b.action === "remove" || b.action === "logoutAll") {
+      await db.run(
+        "DELETE FROM devices WHERE k IN (SELECT key FROM sessions WHERE member=?)",
+        uid,
+      );
+      const tables =
+        b.action === "remove"
+          ? ["sessions", "profile", "roles", "fav", "history", "members"]
+          : ["sessions"];
+      await db.batch(
+        tables.map((t) =>
+          db.stmt(
+            "DELETE FROM " +
+              t +
+              " WHERE " +
+              (t === "sessions"
+                ? "member"
+                : ["fav", "history"].includes(t)
+                  ? "uid"
+                  : "id") +
+              "=?",
+            uid,
+          ),
+        ),
+      );
+      return ok();
+    }
+    await db.run(
+      "INSERT OR REPLACE INTO profile VALUES(?,?)",
+      uid,
+      JSON.stringify(b),
+    );
+    return ok();
+  }
+  if (p === "/api/sessions")
+    return json(
+      (
+        await db.all(
+          "SELECT key,expires,agent FROM sessions LEFT JOIN devices ON key=k WHERE member=? AND expires>?",
+          uid,
+          now(),
+        )
+      ).map((x) => ({
+        expires: x.expires,
+        agent: x.agent,
+        current: x.key === key,
+      })),
+    );
+  if (p === "/api/favorite" && post) {
+    if (b.on)
+      await db.run("INSERT OR IGNORE INTO fav VALUES(?,?,?)", uid, id, now());
+    else await db.run("DELETE FROM fav WHERE uid=? AND show=?", uid, id);
+    return ok();
+  }
+  const fields = "s.id,s.name,s.meta,s.updated,s.hidden,s.featured";
+  const offset = Math.min(100000, Math.max(0, parseInt(q.offset) || 0));
+  if (p === "/api/list" || p === "/api/admin/list") {
+    const cond = management
+        ? ["1"]
+        : [
+            "s.hidden=0 AND EXISTS(SELECT 1 FROM media WHERE show=s.id AND kind='video' AND active=1)",
+          ],
+      args = [uid];
+    if (q.saved) cond.push("f.uid IS NOT NULL");
+    if (q.featured) cond.push("s.featured>0");
+    if (q.draft) cond.push("s.hidden=1");
+    if (q.movie)
+      cond.push("json_extract(meta,'$.movie')=" + (q.movie === "1" ? 1 : 0));
+    if (q.q) {
+      cond.push(
+        "instr(replace(replace(replace(replace(replace(lower(s.name||s.meta),' ',''),'-',''),'ي','ی'),'ك','ک'),'‌',''),?)>0",
+      );
+      args.push(norm(q.q));
+    }
+    if (q.status) {
+      cond.push("json_extract(meta,'$.status')=?");
+      args.push(q.status);
+    }
+    if (q.year) {
+      cond.push("CAST(json_extract(meta,'$.year') AS TEXT)=?");
+      args.push(norm(q.year));
+    }
+    for (const k of ["genres", "collection"])
+      if (q[k]) {
+        cond.push(
+          "instr(lower(CAST(json_extract(meta,'$." +
+            k +
+            "') AS TEXT)),lower(?))>0",
+        );
+        args.push(q[k]);
+      }
+    for (const k of ["quality", "lang"])
+      if (q[k]) {
+        cond.push(
+          "EXISTS(SELECT 1 FROM media WHERE show=s.id AND active=1 AND instr(lower(version||' '||name||' '||coalesce((SELECT version FROM probes WHERE parent=media.parent AND name=media.name),'')),lower(?))>0)",
+        );
+        args.push(
+          q[k].replace(/[۰-۹٠-٩]/g, (c) => String(c.charCodeAt(0) % 16)),
+        );
+      }
+    const sort =
+      {
+        score: "json_extract(meta,'$.score') DESC",
+        name: "s.name COLLATE NOCASE",
+        popular: "views DESC",
+        latest: "last DESC",
+      }[q.sort] || "s.featured DESC,s.updated DESC";
+    const rows = await db.all(
+      `SELECT ${fields},f.since,(SELECT max(added) FROM media WHERE show=s.id AND active=1 AND kind='video') last,
+ (SELECT count(*) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id) views,
+ (SELECT h.pos/max(h.duration,1) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id AND h.uid=? ORDER BY stamp DESC LIMIT 1) progress
+ FROM shows s LEFT JOIN fav f ON f.show=s.id AND f.uid=? WHERE ${cond.join(" AND ")} ORDER BY ${sort},s.id LIMIT 24 OFFSET ?`,
+      uid,
+      ...args,
+      offset,
+    );
+    return json(
+      rows.map((x) => ({ ...x, ...JSON.parse(x.meta), meta: undefined })),
+    );
+  }
+  if (p === "/api/history")
+    return json(
+      await db.all(
+        "SELECT h.*,m.show,m.name,m.ep,m.season,json_extract(s.meta,'$.title') title FROM history h JOIN media m ON m.id=h.media JOIN shows s ON s.id=m.show WHERE h.uid=? AND m.active=1 AND s.hidden=0 ORDER BY stamp DESC LIMIT 50",
+        uid,
+      ),
+    );
+  if (p === "/api/alerts")
+    return json(
+      await db.all(
+        "SELECT m.show,m.season,m.ep,max(m.added) added,json_extract(s.meta,'$.title') title FROM fav f JOIN shows s ON s.id=f.show JOIN media m ON m.show=s.id WHERE f.uid=? AND s.hidden=0 AND m.active=1 AND m.kind='video' AND m.added>f.since GROUP BY m.show,m.season,m.ep ORDER BY added DESC LIMIT 50",
+        uid,
+      ),
+    );
+  if (p === "/api/show" || p === "/api/admin/show") {
+    const s = await db.one(
+      "SELECT " + fields + " FROM shows s WHERE s.id=?",
+      id,
+    );
+    if (!s || (s.hidden && !management)) return json({}, 404);
+    const entries = await db.all(
+      `SELECT m.id,m.name,m.season,m.ep,m.kind,CASE WHEN m.manual=1 THEN m.version ELSE coalesce(pr.version,m.version) END version,m.size,h.pos,h.duration,coalesce(c.descr,pr.descr) descr FROM media m LEFT JOIN probes pr ON m.parent=pr.parent AND m.name=pr.name LEFT JOIN history h ON h.media=m.id AND h.uid=? LEFT JOIN media_config c ON c.id=m.id WHERE m.show=? AND m.active=1 AND m.kind IN (${management ? "'video','sub','archive'" : "'video','sub'"}) AND m.name NOT LIKE '%_variant%.m3u8' ORDER BY m.season,m.ep,m.version`,
+      uid,
+      id,
+    );
+    return json({
+      ...s,
+      ...JSON.parse(s.meta),
+      meta: undefined,
+      entries,
+      marks: await db.all("SELECT * FROM marks WHERE show=?", id),
+      saved: !!(await db.one(
+        "SELECT 1 FROM fav WHERE uid=? AND show=?",
+        uid,
+        id,
+      )),
+    });
+  }
+  if ((p === "/api/ticket" || p === "/api/progress") && post) {
+    const m = await db.one(
+      "SELECT m.root,m.kind FROM media m JOIN shows s ON s.id=m.show WHERE m.id=? AND s.hidden=0 AND m.active=1 AND m.kind IN ('video','sub')",
+      id,
+    );
+    if (
+      !m ||
+      (m.root &&
+        !env.FOLDER_ID.split(",")
+          .map((x) => x.trim())
+          .includes(m.root))
+    )
+      return json({}, 404);
+    if (p === "/api/progress") {
+      if (
+        !Number.isFinite(b.pos) ||
+        !Number.isFinite(b.duration) ||
+        b.pos < 0 ||
+        b.duration <= 0 ||
+        b.pos > b.duration + 1
+      )
+        return json({}, 400);
+      await db.run(
+        "INSERT OR REPLACE INTO history VALUES(?,?,?,?,?)",
+        uid,
+        id,
+        b.pos,
+        b.duration,
+        now(),
+      );
+      return ok();
+    }
+    const t = uuid();
+    await db.run(
+      "INSERT INTO tickets VALUES(?,?,?,?)",
+      t,
+      key,
+      id,
+      now() + 14400000,
+    );
+    return json({ url: "/api/play/" + t + "/main" });
+  }
+  if (management) {
+    if (p === "/api/admin/stats")
+      return json({
+        stats: await db.one(
+          "SELECT count(*) files,COALESCE(sum(size),0) bytes,(SELECT count(*) FROM shows) shows,(SELECT count(*) FROM members) users,(SELECT count(*) FROM history) plays,(SELECT count(*) FROM jobs) pending FROM media WHERE active=1",
+        ),
+        jobs: await db.all(
+          "SELECT id,substr(task,1,4) task,tries,error,due FROM jobs ORDER BY tries DESC,id LIMIT 50",
+        ),
+        logs: await db.all("SELECT * FROM audit ORDER BY stamp DESC LIMIT 30"),
+        duplicates: await db.all(
+          "SELECT min(name) name,count(*) n FROM media WHERE hash IS NOT NULL AND active=1 AND kind='video' GROUP BY hash HAVING count(*)>1 LIMIT 30",
+        ),
+      });
+    if (p === "/api/admin/users" && owner)
+      return json(
+        await db.all(
+          "SELECT m.*,r.role FROM members m LEFT JOIN roles r ON r.id=m.id ORDER BY email LIMIT 500 OFFSET ?",
+          offset,
+        ),
+      );
+    if (p === "/api/admin/search" && q.q) {
+      if (q.source === "tmdb" && env.TMDB_TOKEN) {
+        const r = await requestJSON(
+          "https://api.themoviedb.org/3/search/multi?language=fa-IR&query=" +
+            encodeURIComponent(q.q),
+          { headers: { Authorization: "Bearer " + env.TMDB_TOKEN } },
+        );
+        return json(
+          r.results
+            .filter((x) => ["tv", "movie"].includes(x.media_type))
+            .slice(0, 6)
+            .map((x) => ({
+              title: x.title || x.name,
+              desc: x.overview,
+              year: Number(
+                (x.first_air_date || x.release_date || "").slice(0, 4),
+              ),
+              score: Math.round(x.vote_average * 10),
+              movie: x.media_type === "movie",
+            })),
+        );
+      }
+      if (q.source === "tmdb") return json({}, 503);
+      if (q.source === "mal") {
+        const res = await requestJSON(
+          "https://api.jikan.moe/v4/anime?sfw=true&limit=6&q=" +
+            encodeURIComponent(q.q),
+        );
+        return json(
+          res.data.map((x) => ({
+            title: x.title,
+            desc: x.synopsis,
+            score: x.score * 10,
+            year: x.year,
+            count: x.episodes,
+            genres: x.genres.map((g) => g.name),
+            movie: x.type === "Movie",
+            aliases: x.title_synonyms,
+          })),
+        );
+      }
+      return json(await search(q.q.slice(0, 125)));
+    }
+    if (!post) return json({}, 404);
+    await log();
+    if (p === "/api/admin/user" && (!owner || id === env.ADMIN_SUB))
+      return json({}, 403);
+    if (p === "/api/admin/user" && owner && id !== env.ADMIN_SUB) {
+      await db.batch([
+        db.stmt("UPDATE members SET blocked=? WHERE id=?", +!!b.blocked, id),
+        db.stmt(
+          "INSERT OR REPLACE INTO roles VALUES(?,?)",
+          id,
+          b.role === "editor" ? "editor" : "member",
+        ),
+        db.stmt("DELETE FROM sessions WHERE member=?", id),
+      ]);
+      return ok();
+    }
+    if (p === "/api/admin/sync") {
+      await start(env, db);
+      await tick(env, db);
+      return ok();
+    }
+    if (p === "/api/admin/retry") {
+      await db.run("UPDATE jobs SET due=0,tries=0,error='' WHERE id=?", id);
+      await tick(env, db);
+      return ok();
+    }
+    if (
+      p === "/api/admin/bulk" &&
+      Array.isArray(b.ids) &&
+      b.ids.length &&
+      b.ids.length <= 24
+    ) {
+      await db.batch(
+        b.ids.map((x) =>
+          db.stmt("UPDATE shows SET hidden=? WHERE id=?", +!!b.hidden, x),
+        ),
+      );
+      return ok();
+    }
+    if (p === "/api/admin/save") {
+      const meta = { manual: true };
+      for (const k of [
+        "title",
+        "desc",
+        "year",
+        "score",
+        "status",
+        "studio",
+        "genres",
+        "aliases",
+        "movie",
+        "aniId",
+        "count",
+        "banner",
+        "cover",
+        "collection",
+        "related",
+        "info",
+      ])
+        if (b[k] != null) meta[k] = b[k];
+      if (
+        Object.entries(meta).some(
+          ([k, v]) =>
+            typeof v === "object" &&
+            (!["aliases", "genres", "related"].includes(k) ||
+              !Array.isArray(v) ||
+              v.some((x) => typeof x !== "string")),
+        )
+      )
+        return json({}, 400);
+      if (
+        typeof meta.title !== "string" ||
+        !meta.title.trim() ||
+        meta.title.length > 200 ||
+        [meta.cover, meta.banner].some(
+          (x) => x && !art(x) && !/^\/api\/image\/[a-f0-9-]+$/.test(x),
+        )
+      )
+        return json({}, 400);
+      await db.run(
+        "UPDATE shows SET meta=?,hidden=?,featured=?,updated=? WHERE id=?",
+        JSON.stringify(meta),
+        +!!b.hidden,
+        +!!b.featured,
+        now(),
+        id,
+      );
+      await db.run("DELETE FROM jobs WHERE task=?", "meta:" + id);
+      return ok();
+    }
+    if (
+      p === "/api/admin/media" &&
+      Number.isInteger(b.ep) &&
+      Number.isInteger(b.season) &&
+      b.ep > 0 &&
+      b.season >= 0
+    ) {
+      await db.run(
+        "UPDATE media SET season=?,ep=?,version=?,manual=1 WHERE id=?",
+        b.season,
+        b.ep,
+        String(b.version).slice(0, 180),
+        id,
+      );
+      await db.run(
+        "INSERT OR REPLACE INTO media_config VALUES(?,?)",
+        id,
+        String(b.descr || "").slice(0, 2000),
+      );
+      return ok();
+    }
+    if (p === "/api/admin/marks") {
+      await db.run(
+        "INSERT OR REPLACE INTO marks VALUES(?,?,?,?,?,?)",
+        id,
+        b.season,
+        b.ep,
+        +b.start || 0,
+        +b.stop || 0,
+        +b.ending || 0,
+      );
+      return ok();
+    }
+    if (p === "/api/admin/translate" && !env.AI) return json({}, 503);
+    if (p === "/api/admin/translate" && env.AI) {
+      const x = await env.AI.run("@cf/meta/m2m100-1.2b", {
+        text: String(b.text).slice(0, 3000),
+        source_lang: "en",
+        target_lang: "fa",
+      });
+      return json({ text: x.translated_text });
+    }
+  }
+  return json({}, 404);
+}
+import { database, start, tick, uuid, norm, now, enqueue } from "./sync.mjs";
+import { stream } from "./stream.mjs";
+export default {
+  async fetch(req, env) {
+    try {
+      return await route(req, env);
+    } catch (e) {
+      console.error(
+        "Okima",
+        new URL(req.url).pathname.split("/").slice(0, 3).join("/"),
+        e.name,
+      );
+      return json({ error: "Service unavailable" }, 502);
+    }
+  },
+  async scheduled(evt, env) {
+    const db = database(env);
+    await db.batch([
+      db.stmt("DELETE FROM devices WHERE k NOT IN (SELECT key FROM sessions)"),
+      db.stmt("DELETE FROM tickets WHERE expires<?", now()),
+      db.stmt(
+        "DELETE FROM limits WHERE k<?",
+        String(Math.floor(now() / 60000) - 5),
+      ),
+      db.stmt("DELETE FROM sessions WHERE expires<?", now()),
+      db.stmt("DELETE FROM admin_sessions WHERE expires<?", now()),
+      db.stmt("DELETE FROM audit WHERE stamp<?", now() - 90 * 86400000),
+    ]);
+    if (env.DRIVE_REFRESH) {
+      if (new Date(evt.scheduledTime).getUTCMinutes() === 0)
+        await start(env, db);
+      await tick(env, db);
+    }
+  },
+};

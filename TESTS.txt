@@ -1,0 +1,173 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> okima@3.0.0 test
+> npm run build && node --test tests/*.test.mjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> okima@3.0.0 build
+> tsc --noEmit && vite build
+
+vite v8.4.5 building client environment for production...
+transforming...
+✓ 17 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.61 kB │ gzip:   0.35 kB
+dist/assets/index-BYOkx1of.css    5.17 kB │ gzip:   2.12 kB
+dist/assets/index-C1Nb-1QY.js   251.80 kB │ gzip:  79.44 kB
+dist/assets/hls-CvPRXs4x.js     578.21 kB │ gzip: 180.22 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 359ms
+✔ Google owner is not a panel session (15.490298ms)
+✔ no default credentials (2.324217ms)
+✔ independent login and logout (9.283626ms)
+✔ credential rotation revokes access (4.419249ms)
+✔ login attempt cap (9.886651ms)
+✔ expired owner session (2.429434ms)
+✔ home layout 1440 (272.737589ms)
+✔ home layout 390 (97.427647ms)
+✔ home layout 320 (95.868442ms)
+✔ favorite and persistence (526.756117ms)
+✔ search filter (599.018152ms)
+✔ video decoding, playback and progress (632.179447ms)
+✔ separate admin login (274.346238ms)
+✔ admin save & draft (630.017449ms)
+✔ mobile /admin/users (59.043795ms)
+✔ mobile /account (94.166219ms)
+✔ mobile /history (127.299023ms)
+✔ mobile /admin (106.731344ms)
+✔ mobile /anime/s1 (109.154685ms)
+✔ mobile /browse (337.886247ms)
+✔ no browser or HTTP errors (0.837186ms)
+✔ admin logout preserves ordinary account (296.847417ms)
+✔ Persian labels and active navigation after a filtered search (404.949413ms)
+✔ English and Arabic release status labels and layout direction (1093.262629ms)
+✔ malformed saved search history does not break browsing (336.389042ms)
+✔ classify mp4 (1.681042ms)
+✔ classify mov (0.261953ms)
+✔ classify m4v (0.0671ms)
+✔ classify webm (0.05373ms)
+✔ classify mkv (0.14011ms)
+✔ classify m3u8 (0.052169ms)
+✔ classify avi (0.050086ms)
+✔ classify iso (0.04661ms)
+✔ classify m2ts (0.075513ms)
+✔ classify jpg (0.127671ms)
+✔ classify pdf (0.072759ms)
+✔ classify png (0.04685ms)
+✔ classify zip (0.022604ms)
+✔ classify txt (0.017186ms)
+✔ classify exe (0.016855ms)
+✔ classify nfo (0.017907ms)
+✔ classify torrent (0.019078ms)
+✔ classify srt (0.02002ms)
+✔ classify ass (0.016525ms)
+✔ classify vtt (0.016384ms)
+✔ classify ts (0.018217ms)
+✔ classify m4s (0.017937ms)
+✔ clean [Group] Dragon.Ball.Z.S01.1080p.BluRay (0.476425ms)
+✔ clean Dragon Ball Super Box 1-11 [BDMV] (0.150456ms)
+✔ clean Dragon Ball Z Kai 1080p (0.024347ms)
+✔ clean Naruto - 024.mkv (0.019549ms)
+✔ clean One.Piece.4K (0.019439ms)
+✔ episode S02E07.mkv (0.060811ms)
+✔ episode Episode 014.mp4 (0.023865ms)
+✔ episode 42.webm (0.019018ms)
+✔ episode Series - 066 [1080p].mp4 (0.034802ms)
+✔ episode قسمت 12.mp4 (0.195613ms)
+✔ Persian digits (0.6471ms)
+✔ Arabic letters (0.045057ms)
+✔ spacing (0.208913ms)
+✔ art (0.100731ms)
+✔ ASS conversion (0.305719ms)
+✔ SRT conversion (0.080431ms)
+✔ VTT passthrough (0.02661ms)
+✔ local playlist (0.376736ms)
+✔ nonlocal playlist (0.225888ms)
+✔ list  => 401 undefined (8.335504ms)
+✔ admin/users 101 => 403 undefined (23.852362ms)
+✔ admin/list 100 => 200 undefined (8.687974ms)
+✔ admin/list 102 => 403 undefined (2.452129ms)
+✔ show?id=s0 101 => 200 undefined (4.741342ms)
+✔ show?id=no 101 => 404 undefined (4.668833ms)
+✔ ticket 101 => 200 {"id":"m01"} (4.233741ms)
+✔ ticket 101 => 404 {"id":"missing"} (4.022054ms)
+✔ progress 101 => 400 {"id":"m01","pos":15,"duration":10} (3.715614ms)
+✔ progress 101 => 200 {"id":"m01","pos":2,"duration":10} (4.345779ms)
+✔ admin/save 100 => 400 {"id":"s0","title":""} (8.89257ms)
+✔ admin/save 100 => 400 {"id":"s0","title":"test","cover":"https://example.org/image"} (3.61247ms)
+✔ admin/save 100 => 200 {"id":"s0","title":"test"} (3.611107ms)
+✔ admin/bulk 100 => 200 {"ids":["s0"],"hidden":true} (3.489745ms)
+✔ admin/media 100 => 200 {"id":"m01","ep":4,"season":2,"version":"jp"} (3.075344ms)
+✔ admin/marks 100 => 200 {"id":"s0","ep":1,"season":1,"start":22,"stop":70} (3.658558ms)
+✔ account 101 => 200 {"name":"demo"} (6.467402ms)
+✔ sessions 101 => 200 undefined (5.47297ms)
+✔ favorite 102 => 200 {"id":"s0","on":true} (4.160852ms)
+✔ history 100 => 200 undefined (4.014472ms)
+✔ alerts 100 => 200 undefined (4.396697ms)
+✔ admin/stats 100 => 200 undefined (7.108624ms)
+✔ admin/user 100 => 403 {"id":"100"} (8.549626ms)
+✔ admin/users 100 => 200 undefined (6.442935ms)
+✔ logout 100 => 303 {} (4.65303ms)
+✔ callback?code=demo  => 403 undefined (3.811978ms)
+✔ login  => 303 undefined (4.169394ms)
+✔ wrong origin (3.968389ms)
+✔ OAuth session creation and logout (11.442075ms)
+✔ no drive identifiers in listing (5.589966ms)
+✔ block revokes session (9.573948ms)
+✔ hidden show removes history and stream (24.251035ms)
+✔ session-bound URL (3.057838ms)
+✔ expired ticket (2.415443ms)
+✔ pagination (2.009745ms)
+✔ user-specific favorites (3.092259ms)
+✔ account removal (1.973611ms)
+✔ request limit (88.339964ms)
+✔ migration repeatable (1.961743ms)
+✔ drive scan, duplicate sync, deletion (19.501486ms)
+✔ 429 isolated and retried later (2.055353ms)
+✔ cleanup (1.299519ms)
+✔ owner approval flow (3.816376ms)
+✔ mirror queue only accepts configured roots or indexed show (1.7065ms)
+✔ manual metadata kept after a queue job (2.681322ms)
+✔ skip metadata when auto import disabled (1.076244ms)
+✔ reject malformed profile (1.405889ms)
+✔ reject invalid image type (1.909745ms)
+✔ poster upload and retrieval (2.964427ms)
+✔ typed filter (1.763786ms)
+✔ normalized search (1.639139ms)
+✔ new episode notification only after favorite (1.920801ms)
+✔ local scale fixture 2,000 shows and 50,000 episodes (226.474146ms)
+✔ number at end of series name (0.335253ms)
+✔ Persian episode and season (0.10636ms)
+✔ episode before underscore (0.057947ms)
+✔ Persian and Arabic numerals in filters and filenames (8.909155ms)
+✔ guest user management response matches smoke test (1.282394ms)
+✔ workerd D1 me 200 (3733.822027ms)
+✔ workerd D1 list 200 (6.982064ms)
+✔ workerd D1 list?quality=720 200 (5.712099ms)
+✔ workerd D1 admin/stats 200 (6.625209ms)
+✔ workerd D1 admin/list 200 (9.613632ms)
+✔ workerd D1 admin/users 200 (8.391308ms)
+✔ workerd D1 sessions 200 (6.878168ms)
+✔ workerd D1 show?id=a 200 (9.064088ms)
+✔ workerd D1 favorite 200 (7.089645ms)
+✔ workerd D1 progress 200 (7.300121ms)
+✔ workerd D1 history 200 (8.459901ms)
+✔ workerd D1 ticket 200 (7.385399ms)
+✔ workerd D1 admin/bulk 200 (7.594423ms)
+✔ workerd D1 show?id=a 404 (4.638567ms)
+✔ FFmpeg multiple resolutions, Japanese and English, metadata, decoding (1270.74035ms)
+ℹ tests 139
+ℹ suites 0
+ℹ pass 139
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6526.493035
