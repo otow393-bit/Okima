@@ -49,9 +49,9 @@ for (const width of [1440, 390, 320])
     );
   });
 test("favorite and persistence", async () => {
-  await visit("/anime/s0", ".detail");
-  await p.click(".detail button");
-  await p.waitForSelector('.detail button:has-text("✓")');
+  await visit("/anime/s0", ".show-page");
+  await p.click(".show-actions button[aria-pressed]");
+  await p.waitForSelector('.show-actions button[aria-pressed="true"]');
   await visit("/browse?saved=1", ".card");
   assert.equal(await p.locator(".card").count(), 1);
 });
@@ -104,7 +104,7 @@ for (const [url, selector] of [
   ["/account", ".account-dashboard"],
   ["/history", "main p"],
   ["/admin", "details"],
-  ["/anime/s1", ".detail"],
+  ["/anime/s1", ".show-page"],
   ["/browse", ".card"],
 ])
   test("mobile " + url, async () => {
