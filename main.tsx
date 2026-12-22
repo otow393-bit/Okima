@@ -625,7 +625,8 @@ function Watch({ s, m, list }: any) {
 function Details() {
   const [s] = useLoad("show?id=" + id),
     [season, change] = state<number | null>(null),
-    [saved, save] = state<boolean | null>(null);
+    [saved, save] = state<boolean | null>(null),
+    [expanded, setExpanded] = state(false);
   if (!s || s.failure) return <Loading v={s} />;
   const list = s.entries.filter((x: Row) => x.kind === "video"),
     m = list.find((x: Row) => x.id === path[3]);
@@ -635,68 +636,35 @@ function Details() {
   const current = season ?? seasons[0];
   const eps = list.filter((x: Row) => x.season === current);
   const preferred = (x: Row) =>
-    me.profile.quality && x.version.includes(me.profile.quality + "p");
+    me.profile.quality && String(x.version || "").includes(me.profile.quality + "p");
   const chosen = eps
     .filter(
       (x: Row, i: number) => eps.findIndex((v: Row) => v.ep === x.ep) === i,
     )
     .map((x: Row) => eps.find((v: Row) => v.ep === x.ep && preferred(v)) || x);
+  const first = chosen.find((x: Row) => x.pos > 0 && (!x.duration || x.pos < x.duration * .96)) || chosen[0];
   return (
-    <>
-      <div className="detail">
-        <Art src={s.cover} />
-        <div>
-          <h1 dir="auto">{title(s)}</h1>
-          <small>{line(s)}</small>
-          <p>{s.desc}</p>
-          <button
-            className="primary"
-            onClick={async () => {
-              await api("favorite", { id, on: !on });
-              save(!on);
-            }}
-          >
-            {on ? "✓" : "＋"} {t("فهرست من", "My list", "قائمتي")}
-          </button>
+    <section className="show-page">
+      <div className="show-hero">
+        <div className="show-backdrop"><Art hero src={s.banner || s.cover}/></div>
+        <div className="show-intro">
+          <Art src={s.cover}/>
+          <div className="show-copy">
+            <h1 dir="auto">{title(s)}</h1>
+            <div className="show-meta">{s.year && <span>{s.year}</span>}{s.score && <span>★ {s.score}</span>}{(Array.isArray(s.genres)?s.genres:typeof s.genres === "string"?s.genres.split(/[,،]/):[]).slice(0,3).map((g:string,i:number)=><span key={i}>{g}</span>)}</div>
+            <div className="show-actions">
+              {first && <a className="primary" href={"/watch/"+id+"/"+first.id}>▶ {first.pos>0?t("ادامه تماشا","Continue watching","متابعة المشاهدة"):t("شروع تماشا","Watch now","شاهد الآن")}</a>}
+              <button aria-pressed={on} onClick={async()=>{await api("favorite",{id,on:!on});save(!on);}}>{on?"✓":"＋"} {t("فهرست من","My list","قائمتي")}</button>
+            </div>
+            {s.desc && <div className="show-summary"><p dir="auto" className={expanded?"":"show-clamp"}>{s.desc}</p><button onClick={()=>setExpanded(!expanded)} aria-expanded={expanded}>{expanded?t("کمتر","Less","أقل"):t("بیشتر","More","المزيد")}</button></div>}
+          </div>
         </div>
       </div>
-      <div className="flex">
-        {seasons.map((n) => (
-          <button
-            className={n === current ? "primary" : ""}
-            key={n}
-            onClick={() => change(n)}
-          >
-            {t("فصل", "Season", "الموسم")} {n}
-          </button>
-        ))}
-      </div>
-      <div className="stack">
-        {chosen.map((x: Row) => (
-          <a key={x.id} className="box" href={"/watch/" + id + "/" + x.id}>
-            ▶　{t("قسمت", "Episode", "الحلقة")} {x.ep}　·　
-            {eps
-              .filter((v: Row) => v.ep === x.ep)
-              .map((v: Row) => String(v.version))
-              .join(" / ")}
-            　<small dir="auto">{x.name}</small>
-            {x.pos > 0 && <progress max={x.duration} value={x.pos} />}
-          </a>
-        ))}
-      </div>
-      <div className="flex">
-        {Array.isArray(s.related) &&
-          s.related.map((x: string, i: number) => (
-            <a
-              className="box"
-              key={i}
-              href={"/browse?q=" + encodeURIComponent(x)}
-            >
-              {x}
-            </a>
-          ))}
-      </div>
-    </>
+      <div className="show-section"><h2>{t("قسمت‌ها","Episodes","الحلقات")}</h2><div className="show-seasons">{seasons.map(n=><button key={n} className={n===current?"primary":""} onClick={()=>change(n)}>{t("فصل","Season","الموسم")} {n}</button>)}</div></div>
+      <div className="show-episodes">{chosen.map((x:Row)=><a key={x.id} href={"/watch/"+id+"/"+x.id} className="show-episode"><div className="show-thumb"><Art hero src={x.thumbnail||x.cover||s.banner||s.cover}/><span>▶</span></div><div><strong>{s.movie?t("تماشای فیلم","Watch movie","شاهد الفيلم"):t("قسمت","Episode","الحلقة")+" "+x.ep}</strong>{x.duration>0&&<small>{Math.floor(x.duration/60)} {t("دقیقه","min","دقيقة")}</small>}{x.pos>0&&x.duration>0&&<progress max={x.duration} value={x.pos}/>}</div></a>)}</div>
+      {!chosen.length&&<p>{t("هنوز قسمتی منتشر نشده است.","No episodes available yet.","لا توجد حلقات بعد.")}</p>}
+      {Array.isArray(s.related)&&s.related.length>0&&<><h2>{t("عناوین مرتبط","Related titles","عناوين ذات صلة")}</h2><div className="flex">{s.related.map((x:string,i:number)=><a className="box" key={i} href={"/browse?q="+encodeURIComponent(x)}>{x}</a>)}</div></>}
+    </section>
   );
 }
 function AccountIcon({name}: {name:string}) {
