@@ -2,7 +2,6 @@ import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type Hls from "hls.js";
 import "./style.css";
-import "./member-gate.css";
 type Row = Record<string, any>;
 const path = location.pathname.split("/"),
   page = path[1],
@@ -671,7 +670,26 @@ function Details() {
     </>
   );
 }
+function AccountIcon({name}: {name:string}) {
+ const paths: Record<string,string> = {home:"M3 10 12 3l9 7v11h-6v-7H9v7H3Z",search:"M21 21l-6-6 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",list:"M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1",user:"M20 21H4v-2a8 8 0 0 1 16 0ZM12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8",bookmark:"M6 3h12v18l-6-4-6 4Z",history:"M3 11a9 9 0 1 1 3 7M3 4v7h7M12 7v5l4 2",edit:"M4 20l5-1L20 8l-5-5L4 14ZM13 5l5 5",play:"M8 5l12 7-12 7Z",globe:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20",logout:"M10 3H4v18h6M10 12h12m-5-5 5 5-5 5",chevron:"M15 5l-7 7 7 7"};
+ return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>;
+}
 function Account() {
+ const [rows] = useLoad("history"), [catalog] = useLoad("list"), [editing,setEditing] = state(false), [auto,setAuto] = state(me.profile.auto !== false), [busy,setBusy] = state(false);
+ const recent = Array.isArray(rows) ? rows.find((x:Row)=>x.duration>0 && x.pos/x.duration<.96) : null;
+ const cover = recent && (recent.cover || (Array.isArray(catalog) && catalog.find((x:Row)=>x.id===recent.show)?.cover));
+ return <section className="account-dashboard">
+ <div className="account-identity"><div className="account-avatar">{me.profile.avatar || <AccountIcon name="user"/>}</div><strong>{me.profile.name || me.email.split("@")[0]}</strong><button className="account-edit" aria-label={t("ویرایش حساب","Edit account","تعديل الحساب")} onClick={()=>setEditing(!editing)}><AccountIcon name="edit"/></button></div>
+ <div className="account-tiles"><a className="account-tile saved" href="/browse?saved=1"><AccountIcon name="bookmark"/><strong>{t("فهرست من","My list","قائمتي")}</strong></a><a className="account-tile history" href="/history"><AccountIcon name="history"/><strong>{t("تاریخچه","History","السجل")}</strong></a></div>
+ <div className="account-section-title"><strong>{t("ادامه تماشا","Continue watching","متابعة المشاهدة")}</strong><a href="/history" aria-label={t("تاریخچه","History","السجل")}><AccountIcon name="chevron"/></a></div>
+ {recent ? <a className="account-resume" href={"/watch/"+recent.show+"/"+recent.media}><div className="account-thumb"><Art src={cover}/><span><AccountIcon name="play"/></span></div><div><strong>{recent.title}</strong><small>{t("قسمت","Episode","الحلقة")} {recent.ep}</small><progress max={recent.duration} value={recent.pos}/></div></a> : <div className="account-empty">{!rows ? t("در حال بارگذاری…","Loading…","جار التحميل…") : rows.failure ? rows.failure : t("هنوز تماشایی برای ادامه وجود ندارد.","Nothing to resume yet.","لا توجد مشاهدة للمتابعة.")}</div>}
+ <div className="account-options"><label className="account-option"><AccountIcon name="play"/><span>{t("پخش خودکار","Autoplay","تشغيل تلقائي")}</span><input className="account-switch" type="checkbox" checked={auto} disabled={busy} onChange={async e=>{const next=e.target.checked;setBusy(true);try{const data:Row={auto:next};for(const k of ["name","avatar","quality","audio","sub","speed"])if(me.profile[k]!=null)data[k]=String(me.profile[k]);await api("account",data);me.profile.auto=next;setAuto(next);}catch(err){toast(error);}finally{setBusy(false);}}}/></label>
+ <label className="account-option"><AccountIcon name="globe"/><span>{t("زبان سایت","Language","اللغة")}</span><select aria-label="Language" value={lang} onChange={e=>{localStorage.setItem("language",e.target.value);location.reload();}}><option value="fa">فارسی</option><option value="en">English</option><option value="ar">العربية</option></select></label>
+ <form method="post" action="/api/logout"><button className="account-option"><AccountIcon name="logout"/><span>{t("خروج از حساب","Sign out","تسجيل الخروج")}</span><AccountIcon name="chevron"/></button></form></div>
+ {editing && <div className="account-settings"><AccountSettings/></div>}
+ </section>;
+}
+function AccountSettings() {
   const [sessions] = useLoad("sessions");
   return (
     <>
@@ -1286,142 +1304,41 @@ function Admin() {
     </>
   );
 }
-function MemberGate({ waiting }: { waiting: boolean }) {
-  const [signup, setSignup] = state(params.get("mode") !== "login");
-  return (
-    <main className="memberGate">
-      <div className="gateArt" aria-hidden="true" />
-      <select
-        className="gateLang"
-        aria-label={t("زبان", "Language", "اللغة")}
-        value={lang}
-        onChange={(e) => {
-          localStorage.setItem("language", e.target.value);
-          location.reload();
-        }}
-      >
-        <option value="fa">FA</option>
-        <option value="en">EN</option>
-        <option value="ar">AR</option>
-      </select>
-      <div className="gateSheet">
-        <div className="gateInner">
-          <h1 dir="ltr">
-            <svg aria-hidden="true" viewBox="0 0 50 50">
-              <circle cx="25" cy="25" r="25" fill="#ff7900" />
-              <path
-                fill="#080808"
-                d="M18 15Q18 12 21 14L37 23Q40 25 37 27L21 36Q18 38 18 35Z"
-              />
-            </svg>
-            Okima
-          </h1>
-          {waiting ? (
-            <>
-              <h2>
-                {t(
-                  "حسابت در انتظار تأیید مدیر است.",
-                  "Your account is awaiting administrator approval.",
-                  "حسابك بانتظار موافقة المسؤول.",
-                )}
-              </h2>
-              <a className="gateAction" href="/">
-                {t("بررسی وضعیت", "Check status", "تحقق من الحالة")}
-              </a>
-              <form method="post" action="/api/logout">
-                <button>{t("خروج", "Sign out", "تسجيل الخروج")}</button>
-              </form>
-            </>
-          ) : (
-            <>
-              <div
-                className="gateModes"
-                role="group"
-                aria-label={t("حساب اعضا", "Member access", "حساب الأعضاء")}
-              >
-                <button aria-pressed={!signup} onClick={() => setSignup(false)}>
-                  {t("ورود", "Sign in", "تسجيل الدخول")}
-                </button>
-                <button aria-pressed={signup} onClick={() => setSignup(true)}>
-                  {t("ثبت‌نام", "Sign up", "إنشاء حساب")}
-                </button>
-              </div>
-              <a
-                className="gateAction"
-                href="/api/login"
-                aria-describedby="gateHint"
-              >
-                <svg aria-hidden="true" viewBox="0 0 48 48">
-                  <path
-                    fill="#4285F4"
-                    d="M46.5 24.5q0-2.4-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.9 7.2v6h7.7q7-6.4 7-17.7"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M24 47.5q9.4 0 15.5-5.3l-7.7-6q-3 2-7.8 2a14 14 0 0 1-13.2-9.7h-8v6.2A23.5 23.5 0 0 0 24 47.5"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M10.8 28.5a14.5 14.5 0 0 1 0-9V13h-8a23.5 23.5 0 0 0 0 21.7Z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M24 9.7q5.5 0 9.7 3.8l6.8-6.7Q33.7.5 24 .5A23.5 23.5 0 0 0 2.8 13l8 6.5A14 14 0 0 1 24 9.7"
-                  />
-                </svg>
-                {signup
-                  ? t(
-                      "ادامه با گوگل",
-                      "Continue with Google",
-                      "المتابعة باستخدام Google",
-                    )
-                  : t(
-                      "ورود با گوگل",
-                      "Sign in with Google",
-                      "تسجيل الدخول عبر Google",
-                    )}
-              </a>
-              <p id="gateHint" aria-live="polite">
-                {signup
-                  ? t(
-                      "عضویت با تأیید مدیر",
-                      "Membership requires admin approval",
-                      "العضوية بموافقة المسؤول",
-                    )
-                  : t(
-                      "با حساب گوگلی وارد شو که باهاش ثبت‌نام کردی.",
-                      "Use the Google account you signed up with.",
-                      "استخدم حساب Google الذي سجلت به.",
-                    )}
-              </p>
-            </>
-          )}
-        </div>
-      </div>
-    </main>
-  );
-}
-
 function App() {
   const [user] = useLoad("me");
   if (!user || user.failure) return <Loading v={user} />;
-  if (user.pending || !user.email) return <MemberGate waiting={!!user.pending} />;
+  if (user.pending)
+    return (
+      <main>
+        <h2>
+          {t(
+            "حسابت در انتظار تأیید مدیر است.",
+            "Your account is awaiting administrator approval.",
+            "حسابك بانتظار موافقة المسؤول.",
+          )}
+        </h2>
+        <form method="post" action="/api/logout">
+          <button>{t("خروج", "Sign out", "تسجيل الخروج")}</button>
+        </form>
+      </main>
+    );
   me = user;
   return (
     <>
-      <header>
+      <header className={page === "account" ? "account-header" : ""}>
         <a className="logo" href="/" dir="ltr">
           <img src="/icon192.png" alt="" />
           Okima
         </a>
         {user.email && (
-          <nav>
+          <nav className={page === "account" ? "account-nav" : ""}>
             {[
               ["/", t("خانه", "Home", "الرئيسية")],
               ["/browse", t("جست‌وجو", "Explore", "بحث")],
               ["/browse?saved=1", t("فهرست من", "My list", "قائمتي")],
               ["/history", t("تاریخچه", "History", "السجل")],
               ["/alerts", t("اعلان‌ها", "Alerts", "إشعارات")],
+              ["/account", t("پروفایل", "Profile", "الملف الشخصي")],
             ].map(([url, label]) => (
               <a
                 className={
@@ -1436,7 +1353,7 @@ function App() {
                 key={url}
                 href={url}
               >
-                {label}
+                <span className="account-nav-icon"><AccountIcon name={url === "/" ? "home" : url === "/browse" ? "search" : url === "/account" ? "user" : "list"}/></span>{label}
               </a>
             ))}
           </nav>
@@ -1462,7 +1379,22 @@ function App() {
         )}
       </header>
       <main>
-        {page === "account" ? (
+        {!user.email ? (
+          <section className="hero">
+            <Art hero />
+            <div>
+              <b>OKIMA / 03</b>
+              <h1>{t("آرشیو انیمه", "Anime library", "مكتبة الأنمي")}</h1>
+              <a className="primary" href="/api/login">
+                {t(
+                  "ورود با گوگل",
+                  "Sign in with Google",
+                  "تسجيل الدخول عبر Google",
+                )}
+              </a>
+            </div>
+          </section>
+        ) : page === "account" ? (
           <Account />
         ) : page === "browse" ? (
           <Catalog />

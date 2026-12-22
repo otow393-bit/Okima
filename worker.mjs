@@ -411,7 +411,7 @@ async function route(req, env) {
   if (p === "/api/history")
     return json(
       await db.all(
-        "SELECT h.*,m.show,m.name,m.ep,m.season,json_extract(s.meta,'$.title') title FROM history h JOIN media m ON m.id=h.media JOIN shows s ON s.id=m.show WHERE h.uid=? AND m.active=1 AND s.hidden=0 ORDER BY stamp DESC LIMIT 50",
+        "SELECT h.*,m.show,m.name,m.ep,m.season,json_extract(s.meta,'$.title') title,json_extract(s.meta,'$.cover') cover FROM history h JOIN media m ON m.id=h.media JOIN shows s ON s.id=m.show WHERE h.uid=? AND m.active=1 AND s.hidden=0 ORDER BY stamp DESC LIMIT 50",
         uid,
       ),
     );
