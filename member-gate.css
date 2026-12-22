@@ -1,0 +1,150 @@
+main.memberGate {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(150px, 1fr) auto;
+  background: #0e0e11;
+  min-height: 100vh;
+  min-height: 100dvh;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+.gateArt {
+  background: #201813 url("./manga-okima.webp") center 45% / cover no-repeat;
+  margin-bottom: -32px;
+}
+.gateLang {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  left: 16px;
+  background: #101014ed;
+  color: white;
+  border: 1px solid #ffffff59;
+  font: 600 14px Arial;
+  padding: 0 9px;
+  height: 44px;
+  direction: ltr;
+}
+.gateSheet {
+  border-radius: clamp(30px, 8vw, 54px) clamp(30px, 8vw, 54px) 0 0;
+  background: linear-gradient(160deg, #151518, #09090b);
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: clamp(22px, 4.5svh, 58px) 6vw max(20px, env(safe-area-inset-bottom));
+  box-shadow: 0 -1px 0 #ffffff50;
+}
+.gateInner {
+  width: min(100%, 420px);
+  min-width: 0;
+}
+.gateInner h1 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font:
+    1000 clamp(40px, 12.5vw, 62px)/1.1 system-ui,
+    sans-serif;
+  letter-spacing: -0.06em;
+  gap: 0.21em;
+  color: white;
+}
+.gateInner h1 svg {
+  width: 0.93em;
+}
+.gateModes {
+  display: flex;
+  border-bottom: 2px solid #49494b;
+  margin: clamp(14px, 3vh, 35px) 4% clamp(22px, 4.5vh, 42px);
+}
+.gateModes button {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  flex: 1;
+  color: #b2b2b6;
+  min-height: 52px;
+  font-size: clamp(17px, 5vw, 22px);
+  font-weight: 700;
+  padding: 10px 2px;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -2px;
+}
+.gateModes button[aria-pressed="true"] {
+  color: #fff;
+  border-color: #ff7900;
+}
+.gateAction,
+.gateAction:hover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  background: white;
+  color: #151517;
+  border-radius: 16px;
+  min-height: clamp(54px, 8.4vh, 70px);
+  padding: 10px 42px;
+  font-size: clamp(16px, 5vw, 22px);
+  font-weight: bold;
+  line-height: 1.45;
+}
+.gateAction:hover {
+  background: #f0f0f2;
+}
+.gateAction svg {
+  position: absolute;
+  inset-inline-start: 5%;
+  width: clamp(23px, 7vw, 32px);
+}
+.memberGate :focus-visible {
+  outline: 3px solid #ff913a;
+  outline-offset: 4px;
+}
+.gateInner p {
+  font-size: 15px;
+  color: #ccc;
+  margin: clamp(14px, 2.8vh, 32px) 0 0;
+  min-height: 2.7em;
+}
+.gateInner h2 {
+  font-size: 19px;
+  margin: 30px auto;
+}
+.gateInner form {
+  margin-top: 16px;
+}
+@media (min-width: 800px), (orientation: landscape) and (min-width: 580px) {
+  main.memberGate {
+    grid-template-columns: 1.18fr 1fr;
+    grid-template-rows: auto;
+    direction: ltr;
+  }
+  .gateArt {
+    margin: 0;
+    background-position: center;
+  }
+  .gateSheet {
+    border-radius: 0;
+    padding: 32px 7%;
+    box-shadow: -16px 0 42px #0005;
+  }
+  html[dir="rtl"] .gateSheet {
+    direction: rtl;
+  }
+}
+@media (max-height: 500px) {
+  .gateSheet {
+    padding: 15px;
+  }
+  .gateInner h1 {
+    font-size: 34px;
+  }
+  .gateModes {
+    margin: 8px 0 16px;
+  }
+  .gateInner p {
+    margin: 10px 0 0;
+  }
+}

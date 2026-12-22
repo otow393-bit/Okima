@@ -2,6 +2,7 @@ import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type Hls from "hls.js";
 import "./style.css";
+import "./member-gate.css";
 type Row = Record<string, any>;
 const path = location.pathname.split("/"),
   page = path[1],
@@ -1285,24 +1286,126 @@ function Admin() {
     </>
   );
 }
+function MemberGate({ waiting }: { waiting: boolean }) {
+  const [signup, setSignup] = state(params.get("mode") !== "login");
+  return (
+    <main className="memberGate">
+      <div className="gateArt" aria-hidden="true" />
+      <select
+        className="gateLang"
+        aria-label={t("زبان", "Language", "اللغة")}
+        value={lang}
+        onChange={(e) => {
+          localStorage.setItem("language", e.target.value);
+          location.reload();
+        }}
+      >
+        <option value="fa">FA</option>
+        <option value="en">EN</option>
+        <option value="ar">AR</option>
+      </select>
+      <div className="gateSheet">
+        <div className="gateInner">
+          <h1 dir="ltr">
+            <svg aria-hidden="true" viewBox="0 0 50 50">
+              <circle cx="25" cy="25" r="25" fill="#ff7900" />
+              <path
+                fill="#080808"
+                d="M18 15Q18 12 21 14L37 23Q40 25 37 27L21 36Q18 38 18 35Z"
+              />
+            </svg>
+            Okima
+          </h1>
+          {waiting ? (
+            <>
+              <h2>
+                {t(
+                  "حسابت در انتظار تأیید مدیر است.",
+                  "Your account is awaiting administrator approval.",
+                  "حسابك بانتظار موافقة المسؤول.",
+                )}
+              </h2>
+              <a className="gateAction" href="/">
+                {t("بررسی وضعیت", "Check status", "تحقق من الحالة")}
+              </a>
+              <form method="post" action="/api/logout">
+                <button>{t("خروج", "Sign out", "تسجيل الخروج")}</button>
+              </form>
+            </>
+          ) : (
+            <>
+              <div
+                className="gateModes"
+                role="group"
+                aria-label={t("حساب اعضا", "Member access", "حساب الأعضاء")}
+              >
+                <button aria-pressed={!signup} onClick={() => setSignup(false)}>
+                  {t("ورود", "Sign in", "تسجيل الدخول")}
+                </button>
+                <button aria-pressed={signup} onClick={() => setSignup(true)}>
+                  {t("ثبت‌نام", "Sign up", "إنشاء حساب")}
+                </button>
+              </div>
+              <a
+                className="gateAction"
+                href="/api/login"
+                aria-describedby="gateHint"
+              >
+                <svg aria-hidden="true" viewBox="0 0 48 48">
+                  <path
+                    fill="#4285F4"
+                    d="M46.5 24.5q0-2.4-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.9 7.2v6h7.7q7-6.4 7-17.7"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M24 47.5q9.4 0 15.5-5.3l-7.7-6q-3 2-7.8 2a14 14 0 0 1-13.2-9.7h-8v6.2A23.5 23.5 0 0 0 24 47.5"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M10.8 28.5a14.5 14.5 0 0 1 0-9V13h-8a23.5 23.5 0 0 0 0 21.7Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M24 9.7q5.5 0 9.7 3.8l6.8-6.7Q33.7.5 24 .5A23.5 23.5 0 0 0 2.8 13l8 6.5A14 14 0 0 1 24 9.7"
+                  />
+                </svg>
+                {signup
+                  ? t(
+                      "ادامه با گوگل",
+                      "Continue with Google",
+                      "المتابعة باستخدام Google",
+                    )
+                  : t(
+                      "ورود با گوگل",
+                      "Sign in with Google",
+                      "تسجيل الدخول عبر Google",
+                    )}
+              </a>
+              <p id="gateHint" aria-live="polite">
+                {signup
+                  ? t(
+                      "عضویت با تأیید مدیر",
+                      "Membership requires admin approval",
+                      "العضوية بموافقة المسؤول",
+                    )
+                  : t(
+                      "با حساب گوگلی وارد شو که باهاش ثبت‌نام کردی.",
+                      "Use the Google account you signed up with.",
+                      "استخدم حساب Google الذي سجلت به.",
+                    )}
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}
+
 function App() {
   const [user] = useLoad("me");
   if (!user || user.failure) return <Loading v={user} />;
-  if (user.pending)
-    return (
-      <main>
-        <h2>
-          {t(
-            "حسابت در انتظار تأیید مدیر است.",
-            "Your account is awaiting administrator approval.",
-            "حسابك بانتظار موافقة المسؤول.",
-          )}
-        </h2>
-        <form method="post" action="/api/logout">
-          <button>{t("خروج", "Sign out", "تسجيل الخروج")}</button>
-        </form>
-      </main>
-    );
+  if (user.pending || !user.email) return <MemberGate waiting={!!user.pending} />;
   me = user;
   return (
     <>
@@ -1359,22 +1462,7 @@ function App() {
         )}
       </header>
       <main>
-        {!user.email ? (
-          <section className="hero">
-            <Art hero />
-            <div>
-              <b>OKIMA / 03</b>
-              <h1>{t("آرشیو انیمه", "Anime library", "مكتبة الأنمي")}</h1>
-              <a className="primary" href="/api/login">
-                {t(
-                  "ورود با گوگل",
-                  "Sign in with Google",
-                  "تسجيل الدخول عبر Google",
-                )}
-              </a>
-            </div>
-          </section>
-        ) : page === "account" ? (
+        {page === "account" ? (
           <Account />
         ) : page === "browse" ? (
           <Catalog />
