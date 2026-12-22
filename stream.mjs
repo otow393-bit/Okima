@@ -76,6 +76,8 @@ export async function stream(req, env, db, key, p) {
   const ext = m.name.toLowerCase().split(".").pop(),
     convert = ["ass", "srt", "vtt", "m3u8"].includes(ext);
   if (convert && m.size > 3000000) return new Response(null, { status: 413 });
+  const download = new URL(req.url).searchParams.get("download") === "1";
+  if (download && (env.DOWNLOAD_ENABLED === "off" || file !== "main" || m.kind !== "video" || !["mp4","m4v","mov","webm","mkv"].includes(ext))) return new Response(null,{status:403});
   const range = req.headers.get("Range");
   const res = await drive(
     env,
@@ -100,6 +102,11 @@ export async function stream(req, env, db, key, p) {
         m4s: "video/iso.segment",
       }[ext] || "text/vtt; charset=utf-8",
   });
+  if (download) {
+    const name = String(m.name).replace(/[\r\n]/g, "_");
+    headers.set("Content-Disposition", "attachment; filename=\"video."+ext+"\"; filename*=UTF-8''"+encodeURIComponent(name).replace(/['()*]/g,c=>"%"+c.charCodeAt(0).toString(16)));
+    headers.set("Content-Type", "application/octet-stream");
+  }
   if (convert)
     return new Response(
       ext === "m3u8"

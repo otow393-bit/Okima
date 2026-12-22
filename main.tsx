@@ -397,13 +397,14 @@ function Catalog() {
     </>
   );
 }
+function PlayerIcon({name}:{name:string}){const paths:Record<string,string>={play:"M8 5l12 7-12 7Z",pause:"M9 5v14M15 5v14",back:"M8 3 3 8l5 4M3 8h9a8 8 0 1 1-7 12",forward:"m16 3 5 5-5 4m5-4h-9a8 8 0 1 0 7 12",full:"M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5",volume:"M3 9h4l5-4v14l-5-4H3Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14",mute:"M3 9h4l5-4v14l-5-4H3Zm13 0 6 6m0-6-6 6",upload:"M3 7h7l2 2h9v11H3ZM12 12v6m-3-3h6"};return <svg viewBox="0 0 24 24" fill={name==="play"?"currentColor":"none"} stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/>{(name==="back"||name==="forward")&&<text x="12" y="17" textAnchor="middle" fontSize="7" stroke="none" fill="currentColor">10</text>}</svg>}
 function Watch({ s, m, list }: any) {
   const ref = useRef<HTMLVideoElement>(null),
     [failed, fail] = state(false),
     [attempt, retry] = state(0),
     [engine, engineSet] = state<Hls | null>(null),
     [time, seek] = state(0), [duration, setDuration] = state(0), [playing, setPlaying] = state(false),
-    [cues, setCues] = state<{start:number;end:number;text:string}[]>([]), [offset,setOffset]=state(0), [font,setFont]=state(22), [color,setColor]=state("#ffffff"), [position,setPosition]=state(12), [subName,setSubName]=state(""), [subOpen,setSubOpen]=state(true);
+    [cues, setCues] = state<{start:number;end:number;text:string}[]>([]), [offset,setOffset]=state(0), [font,setFont]=state(22), [color,setColor]=state("#ffffff"), [position,setPosition]=state(12), [subName,setSubName]=state(""), [subOpen,setSubOpen]=state(false), [rate,setRate]=state(1), [muted,setMuted]=state(false);
   const stage=useRef<HTMLDivElement>(null), tap=useRef({at:0,side:0});
   const jump=(n:number)=>{const v=ref.current; if(v) v.currentTime=Math.max(0,Math.min(v.duration||Infinity,v.currentTime+n));};
   const toggle=()=>{const v=ref.current; if(v) {if(v.paused) v.play().catch(()=>{}); else v.pause();}};
@@ -433,6 +434,12 @@ function Watch({ s, m, list }: any) {
           x.ep === firstNext?.ep &&
           x.version === m.version,
       ) || firstNext;
+  const [downloadOpen,setDownloadOpen]=state(false), [downloadBusy,setDownloadBusy]=state(false);
+  const downloadable=ep.filter((x:Row)=>/\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name||""));
+  async function downloadVideo(x:Row){
+    setDownloadBusy(true);
+    try {const {url}=await api("ticket",{id:x.id}); const a=document.createElement("a"); a.href=url+"?download=1"; a.download=""; document.body.appendChild(a); a.click(); a.remove();} catch {toast("دریافت لینک دانلود ناموفق بود");} finally {setDownloadBusy(false);}
+  }
   const link = (x: Row) => "/watch/" + s.id + "/" + x.id;
   const marks = s.marks.find(
     (x: Row) => x.season === m.season && x.ep === m.ep,
@@ -535,8 +542,8 @@ function Watch({ s, m, list }: any) {
     };
   }, [attempt]);
   return (
-    <>
-      <a href={"/anime/" + s.id}>‹ {title(s)}</a>
+    <div className="ok-watch">
+      <a className="ok-back" href={"/anime/" + s.id}>‹ بازگشت به جزئیات</a>
       <div className="ok-player" ref={stage} onDoubleClick={e=>{if(e.target!==ref.current)return;const r=e.currentTarget.getBoundingClientRect();jump(e.clientX-r.left<r.width/2?-10:10);}} onTouchEnd={e=>{if(e.target!==ref.current)return;const r=e.currentTarget.getBoundingClientRect(), side=e.changedTouches[0].clientX-r.left<r.width/2?-1:1;const now=Date.now();if(now-tap.current.at<320&&tap.current.side===side){e.preventDefault();jump(side*10);tap.current.at=0;}else tap.current={at:now,side};}}>
       <video
         ref={ref}
@@ -547,9 +554,9 @@ function Watch({ s, m, list }: any) {
         onError={() => fail(true)}
       />
       <div className="ok-cues" style={{fontSize:font,color,bottom:position+"%"}}>{cues.filter(c=>time-offset>=c.start&&time-offset<c.end).map((c,i)=><div key={i}>{c.text}</div>)}</div>
-      <div className="ok-center"><button onClick={()=>jump(-10)}>↶ 10</button><button onClick={toggle}>{playing?"Ⅱ":"▶"}</button><button onClick={()=>jump(10)}>10 ↷</button></div>
-      <div className="ok-bar" dir="ltr"><button aria-label="تمام صفحه" onClick={()=>{const el=stage.current;const v=ref.current as any;if(document.fullscreenElement)document.exitFullscreen();else if(el?.requestFullscreen)el.requestFullscreen().catch(()=>v?.webkitEnterFullscreen?.());else v?.webkitEnterFullscreen?.();}}>⛶</button><button onClick={()=>{if(ref.current)ref.current.muted=!ref.current.muted;}}>◖))</button><span>{clock(time)} / {clock(duration)}</span><input aria-label="زمان پخش" type="range" min="0" max={duration||1} step="0.1" value={time} onChange={e=>{if(ref.current)ref.current.currentTime=+e.target.value;seek(+e.target.value);}}/></div></div>
-      <h2>{title(s)}</h2><p>قسمت {m.ep}</p>
+      <div className="ok-center"><button aria-label="۱۰ ثانیه عقب" onClick={()=>jump(-10)}><PlayerIcon name="back"/></button><button aria-label={playing?"توقف":"پخش"} onClick={toggle}><PlayerIcon name={playing?"pause":"play"}/></button><button aria-label="۱۰ ثانیه جلو" onClick={()=>jump(10)}><PlayerIcon name="forward"/></button></div>
+      <div className="ok-bar" dir="ltr"><button aria-label="تمام صفحه" onClick={()=>{const el=stage.current;const v=ref.current as any;if(document.fullscreenElement)document.exitFullscreen();else if(el?.requestFullscreen)el.requestFullscreen().catch(()=>v?.webkitEnterFullscreen?.());else v?.webkitEnterFullscreen?.();}}><PlayerIcon name="full"/></button><button aria-label="صدا" onClick={()=>{if(ref.current){ref.current.muted=!ref.current.muted;setMuted(ref.current.muted);}}}><PlayerIcon name={muted?"mute":"volume"}/></button><span>{clock(time)} / {clock(duration)}</span><input aria-label="زمان پخش" type="range" min="0" max={duration||1} step="0.1" value={time} onChange={e=>{if(ref.current)ref.current.currentTime=+e.target.value;seek(+e.target.value);}}/></div></div>
+      <div className="ok-heading"><h2 dir="auto">{title(s)}</h2><span>قسمت {m.ep}</span></div>
       {failed && (
         <p>
           {t(
@@ -614,12 +621,13 @@ function Watch({ s, m, list }: any) {
           </a>
         )}
       </div>
-      <div className="ok-sub"><button onClick={()=>setSubOpen(!subOpen)}>CC زیرنویس {subOpen?"⌃":"⌄"}</button>{subOpen&&<><label className="ok-upload">افزودن زیرنویس از گوشی یا کامپیوتر <small>SRT · VTT · ASS</small><input type="file" accept=".srt,.vtt,.ass" onChange={e=>{const f=e.target.files?.[0];if(f)loadSub(f).catch(()=>toast("خطا در خواندن زیرنویس"));}}/></label>{subName&&<p>{subName} <button onClick={()=>{setCues([]);setSubName("");}}>حذف</button></p>}
-      <label>هماهنگی زیرنویس <button onClick={()=>setOffset(x=>Math.round((x-.25)*100)/100)}>−</button> {offset.toFixed(2)}s <button onClick={()=>setOffset(x=>Math.round((x+.25)*100)/100)}>+</button></label>
-      <label>اندازه <input type="range" min="12" max="42" value={font} onChange={e=>setFont(+e.target.value)}/></label><label>رنگ <input type="color" value={color} onChange={e=>setColor(e.target.value)}/></label><label>موقعیت <input type="range" min="5" max="75" value={position} onChange={e=>setPosition(+e.target.value)}/></label></>}</div>
-      <label className="ok-speed">سرعت پخش <select defaultValue={+me.profile.speed||1} onChange={e=>{if(ref.current)ref.current.playbackRate=+e.target.value;}}>{[.5,.75,1,1.25,1.5,2].map(x=><option key={x} value={x}>{x}×</option>)}</select></label>
-      <h3>قسمت‌ها</h3><div className="ok-episodes">{list.filter((x:Row,i:number)=>list.findIndex((y:Row)=>y.ep===x.ep&&y.season===x.season)===i).map((x:Row)=><a key={x.id} href={link(x)}><Art src={x.thumbnail||x.cover||s.cover} hero/><div><strong>قسمت {x.ep}</strong><small>فصل {x.season}</small></div><span>▶</span></a>)}</div>
-    </>
+      <section className="ok-download"><button className="ok-download-toggle" aria-expanded={downloadOpen} onClick={()=>setDownloadOpen(!downloadOpen)}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> دانلود قسمت {m.ep}</button>{downloadOpen&&<div className="ok-download-list">{downloadable.length?downloadable.map((x:Row,i:number)=><button key={x.id} disabled={downloadBusy} onClick={()=>downloadVideo(x)}><span>{String(x.version||"").match(/(?:2160|1080|720|480|360)p/i)?.[0]||`نسخه ${i+1}`} · {String(x.name).split(".").pop()?.toUpperCase()}</span><small>{Number(x.size)>0?(Number(x.size)/1073741824).toFixed(2)+" GB":"حجم نامشخص"}</small><strong>دانلود</strong></button>):<p>نسخه قابل دانلود مستقیم موجود نیست (HLS).</p>}</div>}</section>
+      <div className="ok-speed"><strong>سرعت پخش</strong><div className="ok-rates" dir="ltr">{[.5,.75,1,1.25,1.5,2].map(x=><button key={x} aria-pressed={rate===x} onClick={()=>{setRate(x);if(ref.current)ref.current.playbackRate=x;}}>{x}×</button>)}</div></div>
+      <div className="ok-sub"><button className="ok-sub-head" aria-expanded={subOpen} onClick={()=>setSubOpen(!subOpen)}><span>زیرنویس</span><span>CC {subOpen?"⌃":"⌄"}</span></button>{subOpen&&<div className="ok-sub-body"><label className="ok-upload"><PlayerIcon name="upload"/><strong>افزودن زیرنویس</strong><small>از گوشی یا کامپیوتر · SRT / VTT / ASS</small><input aria-label="انتخاب فایل زیرنویس" type="file" accept=".srt,.vtt,.ass" onChange={e=>{const f=e.target.files?.[0];if(f)loadSub(f).catch(()=>toast("خطا در خواندن زیرنویس"));}}/></label>{subName&&<div className="ok-file"><bdi>{subName}</bdi><button onClick={()=>{setCues([]);setSubName("");}}>حذف</button></div>}
+      <div className="ok-setting"><span>هماهنگی زیرنویس</span><div className="ok-step" dir="ltr"><button aria-label="کاهش تأخیر" onClick={()=>setOffset(x=>Math.round((x-.25)*100)/100)}>−</button><button aria-label="بازنشانی زمان" onClick={()=>setOffset(0)}>{offset.toFixed(2)}s</button><button aria-label="افزایش تأخیر" onClick={()=>setOffset(x=>Math.round((x+.25)*100)/100)}>+</button></div></div>
+      <label className="ok-setting"><span>اندازه <small>{font}px</small></span><input type="range" min="12" max="42" value={font} onChange={e=>setFont(+e.target.value)}/></label><div className="ok-setting"><span>رنگ زیرنویس</span><div className="ok-colors">{["#ffffff","#ffe45e","#ff9c54","#a5e7ff"].map(c=><button key={c} aria-label={c} aria-pressed={color===c} style={{background:c}} onClick={()=>setColor(c)}/>)}<input aria-label="رنگ دلخواه" type="color" value={color} onChange={e=>setColor(e.target.value)}/></div></div><label className="ok-setting"><span>موقعیت <small>{position}%</small></span><input type="range" min="5" max="75" value={position} onChange={e=>setPosition(+e.target.value)}/></label><div className="ok-preview" style={{color,fontSize:Math.min(font,26)}}>پیش‌نمایش زیرنویس</div></div>}</div>
+      <h3>قسمت‌ها</h3><div className="ok-episodes">{list.filter((x:Row,i:number)=>list.findIndex((y:Row)=>y.ep===x.ep&&y.season===x.season)===i).map((x:Row)=><a key={x.id} href={link(x)}><Art src={x.thumbnail||x.cover||s.cover} hero/><div><strong>قسمت {x.ep}</strong><small>فصل {x.season}</small></div><span className="ok-episode-play"><PlayerIcon name="play"/></span></a>)}</div>
+    </div>
   );
 }
 function Details() {
