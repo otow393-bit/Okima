@@ -808,6 +808,7 @@ function AccountSettings() {
   );
 }
 function Users() {
+  const [query,setQuery]=state(""); const [filter,setFilter]=state("all");
   const [users, refresh] = useLoad("admin/users?" + params);
   if (!users || users.failure) return <Loading v={users} />;
   const offset = Number(params.get("offset") || 0);
@@ -822,8 +823,10 @@ function Users() {
         )}
       </div>
       {users.length === 0 && <p>کاربری برای نمایش وجود ندارد.</p>}
-      {users.map((u: Row) => (
-        <div className="flex box" key={u.id}>
+      <div className="admin-user-filter"><input placeholder="جست‌وجوی ایمیل" value={query} onChange={e=>setQuery(e.target.value)}/><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">همه کاربران</option><option value="pending">در انتظار تأیید</option><option value="blocked">مسدود</option><option value="active">فعال</option></select></div>
+      <p>در انتظار تأیید در این صفحه: {users.filter((u:Row)=>!u.role&&!u.blocked).length}</p>
+      {users.filter((u:Row)=>String(u.email).toLowerCase().includes(query.toLowerCase())&&(filter==="all"||(filter==="pending"&&!u.role&&!u.blocked)||(filter==="blocked"&&u.blocked)||(filter==="active"&&u.role&&!u.blocked))).map((u: Row) => (
+        <div className="admin-user-card box" key={u.id}>
           <bdi>{u.email}</bdi>
           <small>
             {u.blocked
@@ -1163,19 +1166,25 @@ function Editor() {
     </>
   );
 }
+function AdminNavigation(){
+ const tab=params.get("tab")||"dashboard";
+ const links=[["/admin","داشبورد","home"],["/admin?tab=content","انیمه‌ها","list"],["/admin?tab=drive","گوگل درایو","history"],["/admin?tab=reports","گزارش‌ها","list"]];
+ if(me.role==="owner")links.splice(1,0,["/admin/users","کاربران","user"]);
+ return <aside className="admin-sidebar"><strong>پنل مدیریت</strong>{links.map(([url,label,icon])=><button type="button" key={url} className={(id==="users"?url==="/admin/users":!id&&(url==="/admin"?tab==="dashboard":url.endsWith("="+tab)))?"admin-active":""} onClick={()=>location.assign(url)}><AccountIcon name={icon}/>{label}</button>)}</aside>;
+}
 function Admin() {
   const [stats, refresh] = useLoad("admin/stats"),
     [selected, pick] = state<string[]>([]),
     [rows, reload] = useLoad("admin/list?" + params);
-  if (id === "users") return <Users />;
+  const tab=params.get("tab")||"dashboard";
+  if (id === "users") return <><h1>مدیریت کاربران</h1><Users /></>;
   if (id) return <Editor />;
   if (!stats || stats.failure || !rows || rows.failure)
     return <Loading v={stats?.failure ? stats : rows} />;
   return (
     <>
-      <div className="flex">
-        <h2>مدیریت اوکیما</h2>
-        {me.role === "owner" && <a href="/admin/users">کاربران</a>}
+      <div className="admin-heading">
+        <div><small>OKIMA / ADMIN</small><h1>{({dashboard:"داشبورد",content:"مدیریت انیمه‌ها",drive:"گوگل درایو",reports:"گزارش فعالیت‌ها"} as Record<string,string>)[tab]||"داشبورد"}</h1></div>
         <button
           onClick={async () => {
             await api("admin/sync", {});
@@ -1186,12 +1195,12 @@ function Admin() {
           همگام‌سازی درایو
         </button>
       </div>
-      <div className="flex">
+      <div className="admin-metrics">
         {Object.entries({
           shows: "عنوان",
           files: "فایل",
           users: "کاربر",
-          plays: "بازدید یکتا",
+          plays: "رکورد تماشا",
           pending: "در صف",
           bytes: "گیگابایت",
         }).map(([k, label]) => (
@@ -1205,7 +1214,7 @@ function Admin() {
           </div>
         ))}
       </div>
-      <details>
+      {(tab==="dashboard"||tab==="drive")&&<details className="admin-panel" open>
         <summary>صف پردازش و خطاها</summary>
         {!stats.jobs.length && <p>صف پردازش خالی است.</p>}
         {stats.jobs.map((j: Row) => (
@@ -1233,8 +1242,8 @@ function Admin() {
             )}
           </p>
         ))}
-      </details>
-      <details>
+      </details>}
+      {(tab==="dashboard"||tab==="reports"||tab==="drive")&&<details className="admin-panel" open={tab!=="dashboard"}>
         <summary>فایل‌های تکراری و گزارش فعالیت‌ها</summary>
         {!stats.duplicates.length && <p>فایل تکراری پیدا نشد.</p>}
         {stats.duplicates.map((x: Row, i: number) => (
@@ -1247,8 +1256,9 @@ function Admin() {
             {new Date(x.stamp).toLocaleString()} {x.actor} {x.action} {x.detail}
           </p>
         ))}
-      </details>
-      <form className="flex">
+      </details>}
+      {(tab==="dashboard"||tab==="content")&&<section className="admin-panel"><h2>کتابخانه انیمه</h2><form className="flex">
+        <input type="hidden" name="tab" value={tab}/>
         <input
           name="q"
           placeholder="جست‌وجو"
@@ -1280,7 +1290,8 @@ function Admin() {
         ))}
       </div>
       {rows.map((s: Row) => (
-        <div className="box flex" key={s.id}>
+        <div className="admin-show box" key={s.id}>
+          <Art src={s.cover}/>
           <input
             aria-label={s.name}
             type="checkbox"
@@ -1312,7 +1323,7 @@ function Admin() {
             {n < 0 ? "قبلی" : "بعدی"}
           </button>
         ))}
-      </div>
+      </div></section>}
     </>
   );
 }
@@ -1531,8 +1542,8 @@ function AdminPage() {
           </form>
         )}
       </header>
-      <main>
-        <Admin />
+      <main className="admin-shell">
+        <AdminNavigation/><section className="admin-workspace"><Admin /></section>
       </main>
       <aside id="notice" role="status" />
     </>
