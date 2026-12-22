@@ -402,7 +402,26 @@ function Watch({ s, m, list }: any) {
     [failed, fail] = state(false),
     [attempt, retry] = state(0),
     [engine, engineSet] = state<Hls | null>(null),
-    [time, seek] = state(0);
+    [time, seek] = state(0), [duration, setDuration] = state(0), [playing, setPlaying] = state(false),
+    [cues, setCues] = state<{start:number;end:number;text:string}[]>([]), [offset,setOffset]=state(0), [font,setFont]=state(22), [color,setColor]=state("#ffffff"), [position,setPosition]=state(12), [subName,setSubName]=state(""), [subOpen,setSubOpen]=state(true);
+  const stage=useRef<HTMLDivElement>(null), tap=useRef({at:0,side:0});
+  const jump=(n:number)=>{const v=ref.current; if(v) v.currentTime=Math.max(0,Math.min(v.duration||Infinity,v.currentTime+n));};
+  const toggle=()=>{const v=ref.current; if(v) {if(v.paused) v.play().catch(()=>{}); else v.pause();}};
+  const clock=(n:number)=>Number.isFinite(n)?`${Math.floor(n/60)}:${String(Math.floor(n%60)).padStart(2,"0")}`:"0:00";
+  async function loadSub(file:File){
+    if(file.size>5*1024*1024){toast("حجم زیرنویس بیش از ۵ مگابایت است");return;}
+    const raw=(await file.text()).replace(/^\uFEFF/,"").replace(/\r/g,"");
+    const sec=(v:string)=>v.trim().replace(",",".").split(":").reduce((a,b)=>a*60+Number(b),0);
+    const out:{start:number;end:number;text:string}[]=[];
+    if(/\.ass$/i.test(file.name)){
+      let fields:string[]=[]; let events=false;
+      for(const line of raw.split("\n")) {if(line.startsWith("[")) events=/^\[Events\]/i.test(line); if(!events)continue;
+        if(/^Format:/i.test(line)) fields=line.slice(7).split(",").map(x=>x.trim().toLowerCase());
+        if(/^Dialogue:/i.test(line)&&fields.length){const parts=line.slice(9).split(","); const ti=fields.indexOf("text"), si=fields.indexOf("start"), ei=fields.indexOf("end"); if(ti<0||si<0||ei<0)continue; out.push({start:sec(parts[si]||""),end:sec(parts[ei]||""),text:parts.slice(ti).join(",").replace(/\{[^}]*\}/g,"").replace(/\\[Nn]/g,"\n")});}
+      }
+    }else for(const block of raw.split(/\n\s*\n/)){const lines=block.split("\n"), i=lines.findIndex(x=>x.includes("-->")); if(i<0)continue; const [a,b]=lines[i].split("-->");out.push({start:sec(a),end:sec(b.trim().split(/\s+/)[0]),text:lines.slice(i+1).join("\n").replace(/<[^>]*>/g,"")});}
+    const valid=out.filter(x=>Number.isFinite(x.start)&&Number.isFinite(x.end)&&x.end>x.start); if(!valid.length){toast("زیرنویس قابل خواندن نیست");return;} setCues(valid);setSubName(file.name); if(ref.current) for(const tr of Array.from(ref.current.textTracks))tr.mode="disabled";
+  }
   const ep = list.filter((x: Row) => x.ep === m.ep && x.season === m.season),
     firstNext = list.find(
       (x: Row) => x.season > m.season || (x.season === m.season && x.ep > m.ep),
@@ -441,6 +460,7 @@ function Watch({ s, m, list }: any) {
         });
     };
     v.onloadedmetadata = () => {
+      setDuration(v.duration);
       if (m.pos && m.pos / m.duration < 0.96) v.currentTime = m.pos;
       v.playbackRate = +me.profile.speed || 1;
     };
@@ -509,6 +529,7 @@ function Watch({ s, m, list }: any) {
     return () => {
       live = false;
       window.removeEventListener("pagehide", persist);
+      persist();
       h?.destroy();
       v.replaceChildren();
     };
@@ -516,15 +537,19 @@ function Watch({ s, m, list }: any) {
   return (
     <>
       <a href={"/anime/" + s.id}>‹ {title(s)}</a>
-      <h2 dir="auto">{m.name}</h2>
+      <div className="ok-player" ref={stage} onDoubleClick={e=>{if(e.target!==ref.current)return;const r=e.currentTarget.getBoundingClientRect();jump(e.clientX-r.left<r.width/2?-10:10);}} onTouchEnd={e=>{if(e.target!==ref.current)return;const r=e.currentTarget.getBoundingClientRect(), side=e.changedTouches[0].clientX-r.left<r.width/2?-1:1;const now=Date.now();if(now-tap.current.at<320&&tap.current.side===side){e.preventDefault();jump(side*10);tap.current.at=0;}else tap.current={at:now,side};}}>
       <video
         ref={ref}
-        controls
+        onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)}
         playsInline
         autoPlay
         controlsList="nodownload"
         onError={() => fail(true)}
       />
+      <div className="ok-cues" style={{fontSize:font,color,bottom:position+"%"}}>{cues.filter(c=>time-offset>=c.start&&time-offset<c.end).map((c,i)=><div key={i}>{c.text}</div>)}</div>
+      <div className="ok-center"><button onClick={()=>jump(-10)}>↶ 10</button><button onClick={toggle}>{playing?"Ⅱ":"▶"}</button><button onClick={()=>jump(10)}>10 ↷</button></div>
+      <div className="ok-bar" dir="ltr"><button aria-label="تمام صفحه" onClick={()=>{const el=stage.current;const v=ref.current as any;if(document.fullscreenElement)document.exitFullscreen();else if(el?.requestFullscreen)el.requestFullscreen().catch(()=>v?.webkitEnterFullscreen?.());else v?.webkitEnterFullscreen?.();}}>⛶</button><button onClick={()=>{if(ref.current)ref.current.muted=!ref.current.muted;}}>◖))</button><span>{clock(time)} / {clock(duration)}</span><input aria-label="زمان پخش" type="range" min="0" max={duration||1} step="0.1" value={time} onChange={e=>{if(ref.current)ref.current.currentTime=+e.target.value;seek(+e.target.value);}}/></div></div>
+      <h2>{title(s)}</h2><p>قسمت {m.ep}</p>
       {failed && (
         <p>
           {t(
@@ -545,7 +570,7 @@ function Watch({ s, m, list }: any) {
       <div className="flex">
         {ep.map((x: Row) => (
           <a key={x.id} className={x === m ? "primary" : "box"} href={link(x)}>
-            {x.version}
+            {String(x.version||"").match(/(?:2160|1080|720|480|360)p/i)?.[0] || `نسخه ${ep.indexOf(x)+1}`}
           </a>
         ))}
         {engine && (
@@ -589,7 +614,11 @@ function Watch({ s, m, list }: any) {
           </a>
         )}
       </div>
-      <p dir="auto">{m.descr}</p>
+      <div className="ok-sub"><button onClick={()=>setSubOpen(!subOpen)}>CC زیرنویس {subOpen?"⌃":"⌄"}</button>{subOpen&&<><label className="ok-upload">افزودن زیرنویس از گوشی یا کامپیوتر <small>SRT · VTT · ASS</small><input type="file" accept=".srt,.vtt,.ass" onChange={e=>{const f=e.target.files?.[0];if(f)loadSub(f).catch(()=>toast("خطا در خواندن زیرنویس"));}}/></label>{subName&&<p>{subName} <button onClick={()=>{setCues([]);setSubName("");}}>حذف</button></p>}
+      <label>هماهنگی زیرنویس <button onClick={()=>setOffset(x=>Math.round((x-.25)*100)/100)}>−</button> {offset.toFixed(2)}s <button onClick={()=>setOffset(x=>Math.round((x+.25)*100)/100)}>+</button></label>
+      <label>اندازه <input type="range" min="12" max="42" value={font} onChange={e=>setFont(+e.target.value)}/></label><label>رنگ <input type="color" value={color} onChange={e=>setColor(e.target.value)}/></label><label>موقعیت <input type="range" min="5" max="75" value={position} onChange={e=>setPosition(+e.target.value)}/></label></>}</div>
+      <label className="ok-speed">سرعت پخش <select defaultValue={+me.profile.speed||1} onChange={e=>{if(ref.current)ref.current.playbackRate=+e.target.value;}}>{[.5,.75,1,1.25,1.5,2].map(x=><option key={x} value={x}>{x}×</option>)}</select></label>
+      <h3>قسمت‌ها</h3><div className="ok-episodes">{list.filter((x:Row,i:number)=>list.findIndex((y:Row)=>y.ep===x.ep&&y.season===x.season)===i).map((x:Row)=><a key={x.id} href={link(x)}><Art src={x.thumbnail||x.cover||s.cover} hero/><div><strong>قسمت {x.ep}</strong><small>فصل {x.season}</small></div><span>▶</span></a>)}</div>
     </>
   );
 }
