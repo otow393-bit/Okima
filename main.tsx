@@ -170,6 +170,12 @@ function History({ alerts = false, short = false }) {
     <p>{t("هنوز موردی ثبت نشده است.", "Nothing here yet", "لا توجد نتائج")}</p>
   );
 }
+function HomeResume({catalog}:{catalog:Row[]}) {
+  const [rows]=useLoad("history");
+  const list=Array.isArray(rows)?rows.filter((x:Row)=>x.duration>0&&x.pos/x.duration<.96):[];
+  if(!list.length)return null;
+  return <section className="home-shelf"><h2>{t("ادامه تماشا","Continue watching","متابعة المشاهدة")}</h2><div className="home-resume-grid">{list.map((x:Row,i:number)=>{const show=catalog.find(r=>r.id===x.show);return <a className="home-resume" key={i} href={"/watch/"+x.show+"/"+x.media}><div className="home-resume-art"><Art hero src={show?.banner||x.cover||show?.cover}/><span><PlayerIcon name="play"/></span></div><div className="home-resume-copy"><strong dir="auto">{x.title|| (show?title(show):"")}</strong><small>{t("فصل","Season","الموسم")} {x.season} · {t("قسمت","Episode","الحلقة")} {x.ep}</small><progress max={x.duration} value={x.pos}/></div></a>})}</div></section>;
+}
 function Home() {
   const [rows] = useLoad("list"),
     [series] = useLoad("list?movie=0&sort=score"),
@@ -192,47 +198,28 @@ function Home() {
       </h2>
     );
   return (
-    <>
-      <section className="hero">
-        <Art hero src={v.banner || v.cover} />
-        <div>
-          <b dir="ltr">OKIMA / {String(i + 1).padStart(2, "0")}</b>
+    <div className="home-page">
+      <section className="hero home-feature">
+        <div className="home-art"><Art hero src={v.banner || v.cover} /></div>
+        <div className="home-copy">
+          <span className="home-kicker">{t("پیشنهاد اوکیما", "Featured", "مختارات أوكيما")}</span>
           <h1 dir="auto">{title(v)}</h1>
-          <small>{line(v)}</small>
-          <p>{v.desc}</p>
-          <a className="primary" href={"/anime/" + v.id}>
-            ▶　{t("مشاهدهٔ اثر", "Watch now", "شاهد الآن")}
-          </a>
-          <div className="dots">
-            {pool.map((_: any, j: number) => (
-              <button
-                aria-label={"slide " + j}
-                key={j}
-                onClick={() => slide(j)}
-                className={j === i ? "active" : ""}
-              />
-            ))}
-          </div>
+          <div className="home-meta">{v.year && <span>{v.year}</span>}{v.score && <span>★ {v.score}</span>}<span>{v.movie ? t("فیلم","Movie","فيلم") : t("سریال","Series","مسلسل")}</span></div>
+          <p dir="auto">{v.desc}</p>
+          <a className="primary home-watch" href={"/anime/" + v.id}><PlayerIcon name="play"/>{t("مشاهده اثر", "Watch now", "شاهد الآن")}</a>
+          {pool.length > 1 && <div className="dots">{pool.map((_:any,j:number)=><button aria-label={"slide " + (j+1)} aria-pressed={j===i} key={j} onClick={()=>slide(j)} className={j===i?"active":""}/>)}</div>}
         </div>
       </section>
-      <History short />
+      <HomeResume catalog={rows}/>
       {[
         [t("تازه‌ها", "Latest", "الأحدث"), recent],
         [t("محبوب‌ترین‌ها", "Popular", "الأكثر مشاهدة"), popular],
         [t("فیلم‌های سینمایی", "Movies", "أفلام"), movies],
         [t("سریال‌ها", "Series", "مسلسلات"), series],
-      ].map(
-        ([label, list]) =>
-          Array.isArray(list) &&
-          list.length > 0 && (
-            <section key={label}>
-              <h2>{label}</h2>
-              <Cards list={list} />
-            </section>
-          ),
-      )}
-    </>
+      ].map(([label,list])=>Array.isArray(list)&&list.length>0&&<section className="home-shelf" key={label}><h2>{label}</h2><Cards list={list}/></section>)}
+    </div>
   );
+
 }
 const statuses = {
   FINISHED: t("پایان‌یافته", "Finished", "مكتمل"),
@@ -676,7 +663,7 @@ function Details() {
   );
 }
 function AccountIcon({name}: {name:string}) {
- const paths: Record<string,string> = {home:"M3 10 12 3l9 7v11h-6v-7H9v7H3Z",search:"M21 21l-6-6 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",list:"M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1",user:"M20 21H4v-2a8 8 0 0 1 16 0ZM12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8",bookmark:"M6 3h12v18l-6-4-6 4Z",history:"M3 11a9 9 0 1 1 3 7M3 4v7h7M12 7v5l4 2",edit:"M4 20l5-1L20 8l-5-5L4 14ZM13 5l5 5",play:"M8 5l12 7-12 7Z",globe:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20",logout:"M10 3H4v18h6M10 12h12m-5-5 5 5-5 5",chevron:"M15 5l-7 7 7 7"};
+ const paths: Record<string,string> = {bell:"M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",home:"M3 10 12 3l9 7v11h-6v-7H9v7H3Z",search:"M21 21l-6-6 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",list:"M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1",user:"M20 21H4v-2a8 8 0 0 1 16 0ZM12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8",bookmark:"M6 3h12v18l-6-4-6 4Z",history:"M3 11a9 9 0 1 1 3 7M3 4v7h7M12 7v5l4 2",edit:"M4 20l5-1L20 8l-5-5L4 14ZM13 5l5 5",play:"M8 5l12 7-12 7Z",globe:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20",logout:"M10 3H4v18h6M10 12h12m-5-5 5 5-5 5",chevron:"M15 5l-7 7 7 7"};
  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>;
 }
 function ProfileAvatar({value}: {value?: string}) {
@@ -1352,7 +1339,7 @@ function App() {
                 key={url}
                 href={url}
               >
-                <span className="account-nav-icon"><AccountIcon name={url === "/" ? "home" : url === "/browse" ? "search" : url === "/account" ? "user" : "list"}/></span>{label}
+                <span className="account-nav-icon"><AccountIcon name={url === "/" ? "home" : url === "/browse" ? "search" : url === "/account" ? "user" : url === "/history" ? "history" : url === "/alerts" ? "bell" : "bookmark"}/></span>{label}
               </a>
             ))}
           </nav>
