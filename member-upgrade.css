@@ -85,3 +85,31 @@
 .cover-editor-actions button{flex:1;min-height:44px}
 .cover-error{color:#ffb7bd;background:#a82d442c;padding:8px 11px;border-radius:8px;margin:0;font-size:13px}
 @media(max-width:420px){.profile-cover-card .profile-identity-row{padding:10px 12px;gap:9px}.profile-cover-card .cover-edit-button{top:8px;inset-inline-end:8px;min-height:38px}.profile-identity-row .account-edit{min-width:40px!important;min-height:40px!important}}
+
+/* Profile responsive layout: keep nested editors within the viewport.
+   Explicit zero-minimum grid tracks prevent file/canvas intrinsic sizing
+   from widening the dashboard when an editor opens. */
+.account-dashboard{width:100%;min-width:0;grid-template-columns:minmax(0,1fr)}
+.account-dashboard>.account-identity.profile-cover-card{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+.account-dashboard>.account-settings{width:100%;min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.account-dashboard .account-settings .avatar-editor,
+.account-dashboard .account-settings .avatar-editor label,
+.account-dashboard .account-settings form.stack,
+.account-dashboard .profile-cover-editor,
+.account-dashboard .cover-sliders{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
+.account-dashboard .account-settings label,
+.account-dashboard .account-settings input,
+.account-dashboard .account-settings canvas,
+.account-dashboard .account-settings .flex,
+.account-dashboard .cover-preview{min-width:0;max-width:100%;box-sizing:border-box}
+.account-dashboard .account-settings input[type="file"]{display:block;width:100%;min-width:0;max-width:100%;font-size:13px}
+.account-dashboard .account-settings .flex>form{min-width:0;max-width:100%}
+.account-dashboard .profile-cover-editor .cover-sliders label{grid-template-columns:minmax(0,80px) minmax(0,1fr)}
+.account-dashboard .cover-preview canvas{width:100%;max-width:100%;height:auto;aspect-ratio:12/5}
+@media(max-width:440px){
+  .account-dashboard>.account-identity.profile-cover-card{aspect-ratio:auto;min-height:160px;height:160px}
+  .account-dashboard>.account-settings{padding:12px}
+  .account-dashboard .account-settings .flex{gap:8px}
+  .account-dashboard .account-settings .flex>button,
+  .account-dashboard .account-settings .flex>form>button{padding-inline:10px;overflow-wrap:anywhere;white-space:normal}
+}
