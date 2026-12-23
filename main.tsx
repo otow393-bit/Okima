@@ -1,3 +1,6 @@
+import "./member-upgrade.css";
+import { pendingPositions, sendPosition, flushPositions, clearPositions } from "./watch-save.mjs";
+import "./metadata-search.css";
 import DriveManager from "./drive-manager.tsx";
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -191,44 +194,64 @@ function Cards({ list, grid = false }: any) {
     </div>
   );
 }
-function History({ alerts = false, short = false }) {
-  const [rows] = useLoad(alerts ? "alerts" : "history");
-  usePageReady(!!rows && !short);
-  if (!rows || rows.failure) return <Loading v={rows} />;
-  const list = short
-    ? rows.filter((x: Row) => x.pos / x.duration < 0.96)
-    : rows;
-  return list.length ? (
-    <>
-      <h2>
-        {alerts
-          ? t("قسمت‌های جدید فهرست من", "New episodes", "أحدث الحلقات")
-          : short
-            ? t("ادامهٔ تماشا", "Continue watching", "متابعة المشاهدة")
-            : t("تاریخچه", "History", "السجل")}
-      </h2>
-      <div className={short ? "rail" : "stack"}>
-        {list.map((x: Row, i: number) => (
-          <a
-            className="box"
-            key={i}
-            href={
-              alerts ? "/anime/" + x.show : "/watch/" + x.show + "/" + x.media
-            }
-          >
-            <bdi>{x.title}</bdi> · {t("فصل", "Season", "الموسم")} {x.season} ·{" "}
-            {t("قسمت", "Episode", "الحلقة")} {x.ep}
-            {!alerts && <progress max={x.duration} value={x.pos} />}
-          </a>
-        ))}
-      </div>
-    </>
-  ) : short ? null : (
-    <p>{t("هنوز موردی ثبت نشده است.", "Nothing here yet", "لا توجد نتائج")}</p>
-  );
+function History({ alerts = false }) {
+  return alerts ? <AlertHistory/> : <ViewingHistory/>;
+}
+function AlertHistory(){
+  const [rows]=useLoad("alerts");
+  usePageReady(!!rows);
+  if(!rows||rows.failure)return <Loading v={rows}/>;
+  return <>
+    <h2>{t("قسمت‌های جدید فهرست من","New episodes","أحدث الحلقات")}</h2>
+    {rows.length ? <div className="stack">{rows.map((x:Row,i:number)=>
+      <a className="box" key={i} href={"/anime/"+x.show}><bdi>{x.title}</bdi> · {seasonLabel} {x.season} · {epLabel} {x.ep}</a>
+    )}</div> : <p>{t("هنوز موردی ثبت نشده است.","Nothing here yet","لا توجد نتائج")}</p>}
+  </>;
+}
+function ViewingHistory({ profile=false }:{profile?:boolean}){
+  const [filter,setFilter]=state("all"),[index,setIndex]=state(0);
+  const pageSize=profile?12:24;
+  const [rows,refresh]=useLoad("history?"+new URLSearchParams({view:filter,limit:String(pageSize+1),offset:String(index*pageSize)}));
+  usePageReady(!profile&&!!rows);
+  effect(()=>{
+    let live=true;
+    if(me.historyKey&&pendingPositions(me.historyKey).length){
+      void flushPositions(me.historyKey).then(()=>{if(live)refresh();});
+    }
+    return()=>{live=false;};
+  },[refresh]);
+  const list=Array.isArray(rows)?rows.slice(0,pageSize):[];
+  const more=Array.isArray(rows)&&rows.length>pageSize;
+  const modes=[
+    ["all",t("همه","All","الكل")],
+    ["progress",t("در حال تماشا","In progress","قيد المشاهدة")],
+    ["completed",t("دیده‌شده","Watched","تمت المشاهدة")],
+  ];
+  return <section className={"viewing-history"+(profile?" history-profile":"")}>
+    <div className="vh-heading"><div><h2>{t("تاریخچهٔ تماشا","Watch history","سجل المشاهدة")}</h2>
+    <p>{t("سابقهٔ شخصی تو، ذخیره‌شده در حسابت.","Your viewing history, saved to your account.","سجل مشاهدتك محفوظ في حسابك.")}</p></div>
+    {profile&&<a href="/history">{t("نمای کامل","Full history","السجل الكامل")} <AccountIcon name="chevron"/></a>}</div>
+    <div className="vh-tabs" role="group" aria-label={t("فیلتر سابقه","History filter","فلتر السجل")}>
+    {modes.map(([value,label])=><button key={value} type="button" aria-pressed={filter===value} onClick={()=>{setFilter(value);setIndex(0);}}>{label}</button>)}
+    </div>
+    {!rows||rows.failure?<Loading v={rows}/>:list.length?<div className="stack vh-list">
+    {list.map((x:Row)=>{
+      const pct=x.duration>0?Math.min(100,Math.max(0,Math.floor(100*x.pos/x.duration))):0;
+      const done=x.duration>0&&x.pos/x.duration>=0.96;
+      return <a className="vh-item" key={x.media} href={"/watch/"+encodeURIComponent(x.show)+"/"+encodeURIComponent(x.media)}>
+        <div className="vh-art"><Art hero src={x.banner||x.cover}/><span className={done?"vh-completed":""}><PlayerIcon name={done?"check":"play"}/></span></div>
+        <div className="vh-info"><strong dir="auto">{x.title||x.name}</strong><small>{seasonLabel} {x.season} · {epLabel} {x.ep}{x.version?" · "+x.version:""}</small>
+        <div className="vh-progress"><progress max={100} value={pct}/><small>{pct}%</small></div>
+        <div className="vh-meta"><span className={done?"vh-done":""}>{done?t("دوباره تماشا","Watch again","شاهد مجددًا"):t("ادامه از","Resume at","استئناف من")+" "+secondsLabel(x.pos)}</span>
+        {Number.isFinite(Number(x.stamp))&&Number(x.stamp)>0&&<time dateTime={new Date(Number(x.stamp)).toISOString()}>{new Date(Number(x.stamp)).toLocaleDateString(lang==="fa"?"fa-IR":lang==="ar"?"ar":"en-US",{month:"short",day:"numeric",year:"numeric"})}</time>}</div></div>
+      </a>;
+    })}
+    </div>:<p className="vh-empty">{t("هنوز موردی در این بخش ثبت نشده است.","Nothing here yet.","لا يوجد سجل في هذا القسم.")}</p>}
+    {(index>0||more)&&<div className="vh-pagination"><button type="button" disabled={!rows||index===0} onClick={()=>setIndex(i=>i-1)}>{t("قبلی","Previous","السابق")}</button><small>{t("صفحه","Page","صفحة")} {index+1}</small><button type="button" disabled={!more} onClick={()=>setIndex(i=>i+1)}>{t("بعدی","Next","التالي")}</button></div>}
+  </section>;
 }
 function HomeResume({ catalog }: { catalog: Row[] }) {
-  const [rows] = useLoad("history");
+  const [rows] = useLoad("history?view=progress&limit=12");
   const list = Array.isArray(rows)
     ? rows.filter((x: Row) => x.duration > 0 && x.pos / x.duration < 0.96)
     : [];
@@ -1085,50 +1108,56 @@ function Watch({ s, m, list }: any) {
       fallback = false;
     const v = ref.current!;
     const controller = new AbortController();
-    let lastSaved=-1;
+    let lastSaved=-1, lastQueued=-1, lastStamp=0, attempted=false;
+    const account=String(me.historyKey||"");
     const persist = (force=false) => {
-      if (navigator.onLine!==false && v.currentTime > 0 && Number.isFinite(v.duration)
-          && (force || Math.abs(lastSaved-v.currentTime)>1)){
-        lastSaved=v.currentTime;
-        void fetch("/api/progress", {
-          method: "POST",
-          keepalive: true,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: m.id,
-            pos: v.currentTime,
-            duration: v.duration,
-          }),
-        }).catch(()=>{lastSaved=-1;});
-      }
+      if(!Number.isFinite(v.duration)||v.duration<=0||v.currentTime<=0||
+         (!attempted&&!force))return;
+      const pos=Math.min(v.duration,v.currentTime);
+      if((lastQueued>0&&Math.abs(lastQueued-pos)<0.25) || (!force&&Math.abs(lastSaved-pos)<1))return;
+      const stamp=Math.max(Date.now(),lastStamp+1);lastStamp=stamp;lastQueued=pos;
+      void sendPosition(account,{id:m.id,pos,duration:v.duration,at:stamp}).then((ok:boolean)=>{
+        if(ok)lastSaved=pos;
+        else if(stamp===lastStamp)lastQueued=-1;
+      });
     };
-    const persistOnHide=()=>{if(document.hidden)persist(true);};
-    const persistOnExit=()=>persist(true);
+    const persistOnHide=()=>{if(document.hidden&&attempted)persist(true);};
+    const persistOnExit=()=>{if(attempted)persist(true);};
+    const persistOnOnline=()=>{void flushPositions(account);if(attempted)persist(true);};
     v.onloadedmetadata = () => {
       setDuration(v.duration);
       const at = Number(stored("continue:" + m.id,true));
       clearValue("continue:" + m.id,true);
+      const pending=pendingPositions(account).find((x:Row)=>x.id===m.id&&x.at>Number(m.progressStamp||0));
+      const remote=Number(m.pos)||0;
+      const saved=pending?pending.pos:remote;
+      const savedDuration=pending?pending.duration:Number(m.duration)||v.duration;
       if(resumeAt.current>0 && resumeAt.current<v.duration){v.currentTime=resumeAt.current;resumeAt.current=0;}
       else if (at > 0 && at < v.duration) v.currentTime = at;
-      else if (m.pos && m.pos / m.duration < 0.96) v.currentTime = m.pos;
+      else if (saved>0 && saved<v.duration && saved/savedDuration<0.96) v.currentTime=saved;
+      lastSaved=v.currentTime;
+      lastQueued=v.currentTime;
       v.playbackRate = +me.profile.speed || 1;
       setRate(v.playbackRate);
     };
     v.ontimeupdate = () => {
       seek(v.currentTime);
-      if (Date.now() - last > 15000) {
-        last = Date.now();
-        persist();
+      if(!v.paused){
+        attempted=true;
+        if(Date.now()-last>30000){last=Date.now();persist(true);}
       }
     };
-    v.onpause = () => persist();
+    const markPlaying=()=>{attempted=true;};
+    v.addEventListener("playing",markPlaying);
+    v.onpause = () => {if(attempted)persist(true);};
+    v.onseeked = () => {if(attempted)persist(true);};
     v.onended = () => {
-      persist();
+      persist(true);
       if (next && me.profile.auto !== false) go(link(next));
     };
     window.addEventListener("pagehide", persistOnExit);
     document.addEventListener("visibilitychange",persistOnHide);
-    window.addEventListener("online",persistOnExit);
+    window.addEventListener("online",persistOnOnline);
     async function init() {
       await cleanupMedia.current;
       if(!live)return;
@@ -1224,9 +1253,11 @@ function Watch({ s, m, list }: any) {
       controller.abort();
       window.removeEventListener("pagehide", persistOnExit);
       document.removeEventListener("visibilitychange",persistOnHide);
-      window.removeEventListener("online",persistOnExit);
-      persist();
+      window.removeEventListener("online",persistOnOnline);
+      if(attempted)persist(true);
+      v.removeEventListener("playing",markPlaying);
       v.onpause = null;
+      v.onseeked = null;
       v.ontimeupdate = null;
       v.onended = null;
       v.onloadedmetadata = null;
@@ -2363,13 +2394,9 @@ function Show({
   const [saved, save] = state(!!s.saved),
     [working, busy] = state(false),
     [files, setFiles] = state<Row[]>([]);
-  const [history] = useLoad(m ? "" : "history");
-  const last =
-    Array.isArray(history) &&
-    history.find((h: Row) => h.show === s.id && h.pos / h.duration < 0.96);
-  const resume =
-    list.find((x: Row) => x.id === last?.media) ||
-    list.find((x: Row) => x.pos > 0 && x.pos / x.duration < 0.96);
+  const recentWatched=list.filter((x: Row)=>x.pos>0&&x.duration>0).sort((a:Row,b:Row)=>Number(b.progressStamp||0)-Number(a.progressStamp||0))[0];
+  const resume=recentWatched&&recentWatched.pos/recentWatched.duration<0.96?recentWatched:
+    recentWatched&&list.find((x:Row)=>x.season>recentWatched.season||(x.season===recentWatched.season&&x.ep>recentWatched.ep));
   const first =
     m ||
     resume ||
@@ -2460,6 +2487,7 @@ function Show({
               <Art hero priority src={s.banner || s.cover} />
             </div>
           ))}
+        {m&&<FeedbackPanel media={m.id}/>}
       </div>
       <div className="show-side">
         {" "}
@@ -2757,9 +2785,7 @@ function AvatarEditor() {
 }
 function Account() {
   usePageReady(true);
-  const [rows] = useLoad("history"),
-    [catalog] = useLoad("list"),
-    [editing, setEditing] = state(false);
+  const [editing, setEditing] = state(false);
   const settingsRef = useRef<HTMLDivElement>(null);
   effect(() => {
     if (!editing) return;
@@ -2768,14 +2794,6 @@ function Account() {
     );
     return () => cancelAnimationFrame(frame);
   }, [editing]);
-  const recent = Array.isArray(rows)
-    ? rows.find((x: Row) => x.duration > 0 && x.pos / x.duration < 0.96)
-    : null;
-  const cover =
-    recent &&
-    (recent.cover ||
-      (Array.isArray(catalog) &&
-        catalog.find((x: Row) => x.id === recent.show)?.cover));
   return (
     <section className="account-dashboard">
       <div className="account-identity">
@@ -2831,46 +2849,8 @@ function Account() {
           <strong>{t("تاریخچه", "History", "السجل")}</strong>
         </a>
       </div>
-      <div className="account-section-title">
-        <strong>
-          {t("ادامهٔ تماشا", "Continue watching", "متابعة المشاهدة")}
-        </strong>
-        <a href="/history" aria-label={t("تاریخچه", "History", "السجل")}>
-          <AccountIcon name="chevron" />
-        </a>
-      </div>
-      {recent ? (
-        <a
-          className="account-resume"
-          href={"/watch/" + recent.show + "/" + recent.media}
-        >
-          <div className="account-thumb">
-            <Art src={cover} />
-            <span>
-              <AccountIcon name="play" />
-            </span>
-          </div>
-          <div>
-            <strong>{recent.title}</strong>
-            <small>
-              {t("قسمت", "Episode", "الحلقة")} {recent.ep}
-            </small>
-            <progress max={recent.duration} value={recent.pos} />
-          </div>
-        </a>
-      ) : (
-        <div className="account-empty">
-          {!rows
-            ? t("در حال بارگذاری…", "Loading…", "جار التحميل…")
-            : rows.failure
-              ? rows.failure
-              : t(
-                  "هنوز تماشایی برای ادامه وجود ندارد.",
-                  "Nothing to resume yet.",
-                  "لا توجد مشاهدة للمتابعة.",
-                )}
-        </div>
-      )}
+      <ViewingHistory profile/>
+      <FeedbackPanel/>
       <TelegramAccountPanel/>
       <div className="account-options">
         <label className="account-option">
@@ -2957,6 +2937,7 @@ function AccountSettings() {
                 )
               ) {
                 await api("account", { action });
+                if(action==="remove")clearPositions(me.historyKey);
                 if(miniContext())void miniLogout();else go("/");
               }
             }}
@@ -3078,6 +3059,8 @@ function Editor() {
   const [s] = useLoad("admin/show?id=" + id),
     [ed, set] = state<Row>({}),
     [hits, results] = state<Row[]>([]),
+    [searching, setSearching] = state(false),
+    [searchError, setSearchError] = state(""),
     [preview, show] = state(false);
   usePageReady(!!s);
   if (!s || s.failure) return <Loading v={s} />;
@@ -3109,23 +3092,30 @@ function Editor() {
           const query = new URLSearchParams(
             new FormData(e.currentTarget) as any,
           );
+          if (searching) return;
+          setSearching(true); setSearchError(""); results([]);
           try {
             const found = await api("admin/search?" + query);
             results(found);
             if (!found.length)
-              toast("نتیجهٔ قطعی پیدا نشد. نام دقیق اثر را بررسی کن.");
+              setSearchError("نتیجه‌ای پیدا نشد؛ نام انگلیسی یا ژاپنی را امتحان کن.");
           } catch {
-            toast("جست‌وجو ناموفق بود. اطلاعات قبلی حفظ شد.");
+            setSearchError("منابع اطلاعات در دسترس نیستند. دوباره تلاش کن؛ اطلاعات قبلی محفوظ است.");
+          } finally { setSearching(false);
           }
         }}
       >
         <input name="q" defaultValue={s.name} required />
         <input type="hidden" name="source" value="auto" />
-        <button>جست‌وجوی اطلاعات</button>
+        <button disabled={searching}>{searching ? "در حال جست‌وجو…" : "جست‌وجوی هوشمند"}</button>
       </form>
+      {searchError && <p role="alert">{searchError}</p>}
+      {!!hits.length && <p>{hits.length} نتیجه — اثر موردنظر را انتخاب کن</p>}
+      <div className="ok-meta-results">
       {hits.map((x, i) => (
         <button
           key={i}
+          type="button" className="ok-meta-hit"
           onClick={() => {
             set((old) => ({
               ...old,
@@ -3141,10 +3131,11 @@ function Editor() {
             results([]);
           }}
         >
-          <bdi>{x.title}</bdi>
-          {x.year ? " · " + x.year : ""}
+          {x.cover && <img src={x.cover} alt="" loading="lazy" referrerPolicy="no-referrer" />}
+          <span><bdi>{x.title}</bdi><small>{[x.year,x.format,x.count ? x.count + " قسمت" : "",x.source].filter(Boolean).join(" · ")}</small></span>
         </button>
       ))}
+      </div>
       <div className="edit">
         {Object.entries(fields).map(([k, label]) => (
           <label key={k}>
@@ -4229,12 +4220,60 @@ function TelegramAdmin(){
     {status.username&&<a className="mini-secondary" href={botLink(status.username)} target="_blank" rel="noreferrer">اجرای @{status.username}</a>}
     {status.webhookElsewhere&&<p className="mini-error">وب‌هوک فعلی ربات به آدرس دیگری وصل است؛ به‌روزرسانی آن را جایگزین می‌کند.</p>}
     {note&&<p role="status">{note}</p>}
+    <div className="ok-admin-support"><h3>دریافت پیشنهادات در تلگرام</h3>
+      <p>{status.feedbackConfigured?"شناسهٔ مقصد تنظیم شده است. برای بررسی اتصال، پیام آزمایشی بفرست.":"در ربات /myid را بزن و شناسه را به‌عنوان TELEGRAM_FEEDBACK_CHAT_ID در Secrets کلادفلر ذخیره کن."}</p>
+      <button type="button" disabled={busy||!status.feedbackConfigured} onClick={async()=>{
+        setBusy(true);setNote("");try{await telegramApi("admin/feedback-test",{confirm:true},undefined,15000);setNote("پیام آزمایشی به تلگرام مقصد ارسال شد.");}catch{setNote("ارسال آزمایشی موفق نبود؛ ربات را Start کن و شناسه و توکن را بررسی کن.");}finally{setBusy(false);}
+      }}>ارسال پیام آزمایشی</button>
+    </div>
     <button type="button" onClick={refresh}>بازخوانی وضعیت</button>
   </section>;
 }
 
+function FeedbackPanel({media}:{media?:string}){
+  const [category,setCategory]=state("suggestion"),[message,setMessage]=state(""),[contact,setContact]=state(""),[busy,setBusy]=state(false),[note,setNote]=state(""),[sent,setSent]=state(false);
+  const choices=[
+    ["suggestion",t("پیشنهاد","Suggestion","اقتراح")],["playback",t("گزارش مشکل پخش","Playback issue","مشكلة تشغيل")],
+    ["request",t("درخواست انیمه","Anime request","طلب أنمي")],["contact",t("ارتباط با مدیر","Contact","تواصل مع الإدارة")],
+  ];
+  return <section className="ok-support" id="support">
+    <div className="ok-support-heading"><span className="ok-support-icon"><TelegramIcon/></span><div><h2>{t("پیشنهادات و ارتباط با ما","Suggestions & support","الاقتراحات والتواصل")}</h2><p>{t("نظرت را مستقیم برای مدیریت اوکیما بفرست.","Send your feedback directly to Okima support.","أرسل ملاحظاتك مباشرة إلى إدارة أوكيما.")}</p></div></div>
+    {!me.feedbackEnabled?<p className="ok-support-note">{t("ارسال پیام در حال حاضر فعال نیست.","Messaging is not configured yet.","المراسلة غير مفعلة حاليًا.")}</p>:
+      <form onSubmit={async e=>{
+        e.preventDefault();if(busy||message.trim().length<5)return;
+        setBusy(true);setSent(false);setNote("");
+        try{
+          await telegramApi("feedback",{category,message:message.trim(),contact:contact.trim(),...(media?{media}:{})},undefined,15000);
+          setMessage("");setContact("");setSent(true);setNote(t("پیامت با موفقیت برای مدیریت ارسال شد.","Your message was delivered.","تم إرسال رسالتك بنجاح."));
+        }catch(err:any){
+          const code=err?.message;
+          setNote(code==="feedback_rate"?t("لطفاً یک دقیقه صبر کن.","Please wait a minute.","انتظر دقيقة من فضلك."):code==="feedback_disabled"?t("ارتباط با مدیر هنوز فعال نشده است.","Support is not configured.","الدعم غير مفعل."):t("ارسال تأیید نشد؛ متن محفوظ است. دوباره تلاش کن.","Delivery was not confirmed. Your message is kept; try again.","لم يتم تأكيد الإرسال. نصك محفوظ؛ حاول مرة أخرى."));
+        }finally{setBusy(false);}
+      }}>
+        <label>{t("موضوع","Topic","الموضوع")}<select value={category} onChange={e=>setCategory(e.target.value)} disabled={busy}>{choices.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
+        <label>{t("متن پیام","Message","الرسالة")}<textarea rows={4} required minLength={5} maxLength={1600} value={message} disabled={busy} onChange={e=>setMessage(e.target.value)} placeholder={t("چیزی که می‌خواهی به ما بگویی…","Tell us what you think…","أخبرنا برأيك…")}/></label>
+        <label>{t("راه ارتباطی برای دریافت پاسخ (اختیاری)","Reply contact (optional)","وسيلة الرد (اختياري)")}<input maxLength={120} disabled={busy} value={contact} onChange={e=>setContact(e.target.value)} placeholder="@username" dir="auto"/></label>
+        <small>{t("متن پیام، راه ارتباطی اختیاری و مشخصات قسمت (اگر از صفحه پخش ارسال کنی) به تلگرام مدیریت منتقل می‌شود.","Your message, optional contact and episode details (when sent from the player) are sent to the owner's Telegram.","تُرسل الرسالة ووسيلة التواصل الاختيارية وتفاصيل الحلقة إلى تلغرام الإدارة.")}</small>
+        <div className="ok-support-bottom"><button className="primary" disabled={busy||message.trim().length<5} type="submit"><TelegramIcon/>{busy?t("در حال ارسال…","Sending…","جارٍ الإرسال…"):t("ارسال پیام","Send message","إرسال الرسالة")}</button><small dir="ltr">{message.length}/1600</small></div>
+        {note&&<p className={sent?"ok-support-success":"ok-support-error"} role="status">{note}</p>}
+      </form>}
+  </section>;
+}
+function SiteFooter(){
+  return <footer className="ok-site-footer">
+    <div className="ok-footer-brand"><span className="ok-footer-mark" aria-hidden="true"/> <strong dir="ltr">OKITA</strong></div>
+    <div><span dir="ltr">© {new Date().getFullYear()} OKITA. All rights reserved.</span><small>{t("تمام حقوق طراحی و توسعه و محتوای اختصاصی این وب‌سایت محفوظ است.","All rights to the website design, development and original content are reserved.","جميع حقوق تصميم وتطوير الموقع ومحتواه الأصلي محفوظة.")}</small></div>
+  </footer>;
+}
 function App() {
   const [user] = useLoad("me");
+  effect(()=>{
+    if(!user?.historyKey||user.pending)return;
+    const flush=()=>{void flushPositions(user.historyKey);};
+    flush();
+    window.addEventListener("online",flush);
+    return()=>window.removeEventListener("online",flush);
+  },[user?.historyKey,user?.pending]);
   usePageReady(!!user?.failure);
   if (!user || user.failure) return <Loading v={user} kind="boot" />;
   if (user.pending || !user.email) {
@@ -4380,6 +4419,6 @@ if (miniContext() && page!=="admin") {
 setPageLoaderLanguage(lang);
 installPageLoader();
 createRoot(document.querySelector("#root")!).render(
-  page === "admin" ? <AdminPage /> : page === "telegram" ? <MiniGate /> : <App />,
+  <>{page === "admin" ? <AdminPage /> : page === "telegram" ? <MiniGate /> : <App />}<SiteFooter/></>,
 );
 if ("serviceWorker" in navigator && !miniContext()) navigator.serviceWorker.register("/sw.js");

@@ -158,7 +158,7 @@ export async function claimPairCode(req,env,db,user,sid){
   return cookies?answer({ok:true},200,cookies):answer({error:"reopen"},409);
 }
 
-async function botApi(env,method,data={}){
+export async function botApi(env,method,data={}){
   if(!tokenReady(env))return {ok:false,status:503};
   try{
     const r=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{
@@ -189,7 +189,7 @@ export async function setupTelegram(env,db){
   const webhook=await botApi(env,"setWebhook",{url:env.ORIGIN+"/api/telegram/webhook",secret_token:env.TELEGRAM_WEBHOOK_SECRET,allowed_updates:["message","my_chat_member"]});
   if(!webhook.ok)return answer({error:"webhook_failed"},502);
   const menu=await botApi(env,"setChatMenuButton",{menu_button:{type:"web_app",text:"Okima",web_app:{url:miniUrl(env)}}});
-  const commands=await botApi(env,"setMyCommands",{commands:[{command:"start",description:"اجرای اوکیما / Open Okima"},{command:"app",description:"باز کردن اپ"},{command:"help",description:"راهنما"},{command:"stop",description:"خاموش کردن اعلان‌ها"}]});
+  const commands=await botApi(env,"setMyCommands",{commands:[{command:"start",description:"اجرای اوکیما / Open Okima"},{command:"app",description:"باز کردن اپ"},{command:"help",description:"راهنما"},{command:"stop",description:"خاموش کردن اعلان‌ها"},{command:"myid",description:"نمایش شناسهٔ گفت‌وگوی شما"}]});
   return answer({ok:true,username:bot.result.username,webhook:true,menu:menu.ok,commands:commands.ok});
 }
 
@@ -210,7 +210,12 @@ export async function telegramWebhook(req,env,db){
   }
   if(chat?.type!=="private"||chat.id!==m.from?.id||!Number.isSafeInteger(chat.id)||chat.id<=0)return answer({ok:true});
   const command=String(m.text||"").trim().split(/\s/)[0].split("@")[0].toLowerCase();
-  if(!["/start","/app","/help","/stop"].includes(command))return answer({ok:true});
+  if(!["/start","/app","/help","/stop","/myid"].includes(command))return answer({ok:true});
+  if(command==="/myid"){
+    const sent=await botApi(env,"sendMessage",{chat_id:chat.id,text:"شناسهٔ گفت‌وگوی تلگرام شما: "+chat.id});
+    if(!sent.ok && sent.status!==403){await db.run("DELETE FROM telegram_updates WHERE id=?",String(b.update_id));return answer({error:"bot_busy"},503);}
+    return answer({ok:true});
+  }
   if(command==="/stop")await db.run("UPDATE telegram_accounts SET notify=0 WHERE tg_id=?",String(chat.id));
   const msg=command==="/stop"?"اعلان‌های اوکیما خاموش شدند. برای فعال‌سازی دوباره به حساب کاربری اپ مراجعه کن.":command==="/help"?"اوکیما | برای تماشای آثار دارای دسترسی، اپ را باز کن. عضویت جدید نیازمند تأیید مدیر است. اعلان‌های فهرست من از حساب کاربری قابل تنظیم‌اند.":"به اوکیما خوش اومدی! 🍿\nآرشیو، ادامهٔ تماشا و فهرست شخصی با یک حساب کاربری. برای ورود اپ را باز کن.";
   const sent=await botApi(env,"sendMessage",{chat_id:chat.id,text:msg,reply_markup:launchMarkup(env)});

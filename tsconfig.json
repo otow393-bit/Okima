@@ -6,8 +6,12 @@
     "jsx": "react-jsx",
     "skipLibCheck": true,
     "strict": false,
-    "allowImportingTsExtensions": true,
-    "types": ["vite/client"]
+    "types": [
+      "vite/client"
+    ],
+    "allowImportingTsExtensions": true
   },
-  "include": ["*.tsx"]
+  "include": [
+    "*.tsx"
+  ]
 }

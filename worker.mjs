@@ -1,10 +1,11 @@
+import { feedbackConfigured, deliverFeedback } from "./feedback.mjs";
 import { manageDrive } from "./drive-manager.mjs";
 import { drive } from "./sync.mjs";
 import { telegramLogin, telegramConfig, telegramWebhook, clearTelegramCookie, ensureTelegram, getTelegramAccount, publicAccount, createPairCode, claimPairCode, telegramAdminStatus, setupTelegram, toggleTelegramNotifications, notifyTelegram, telegramMaintenance, deleteTelegramAccount } from "./telegram.mjs";
 import { genreIndex, discover } from "./discovery.mjs";
 import { ownerAction, isOwner } from "./admin-auth.mjs";
 import { art } from "./anime.mjs";
-import { enrich } from "./metadata.mjs";
+import { searchMetadata } from "./metadata-search.mjs";
 const cookie = (name, value, age) =>
   "__Host-" +
   name +
@@ -223,6 +224,8 @@ async function route(req, env) {
       email: user?.email,
       telegram: telegramMe,
       telegramEnabled: !!env.TELEGRAM_BOT_TOKEN,
+      feedbackEnabled: !!uid && feedbackConfigured(env),
+      historyKey: uid ? await digest("watch:"+uid) : null,
       role: user ? "member" : "guest",
       admin: false,
       profile: uid
@@ -353,6 +356,7 @@ async function route(req, env) {
         p,
         id.slice(0, 150),
       );
+  if (p === "/api/feedback" && post) return deliverFeedback(env,db,uid,b);
   if (p === "/api/account" && post) {
     if (
       Object.entries(b).some(
@@ -553,13 +557,15 @@ async function route(req, env) {
       rows.map((x) => ({ ...x, ...JSON.parse(x.meta), meta: undefined })),
     );
   }
-  if (p === "/api/history")
-    return json(
-      await db.all(
-        "SELECT h.*,m.show,m.name,m.ep,m.season,json_extract(s.meta,'$.title') title,json_extract(s.meta,'$.cover') cover FROM history h JOIN media m ON m.id=h.media JOIN shows s ON s.id=m.show WHERE h.uid=? AND m.active=1 AND s.hidden=0 ORDER BY stamp DESC LIMIT 50",
-        uid,
-      ),
-    );
+  if (p === "/api/history" && !post) {
+    const limit = Math.min(50,Math.max(1,parseInt(q.limit)||50));
+    const filter=q.view==="progress"?" AND h.duration>0 AND h.pos>0 AND h.pos/h.duration<0.96":
+      q.view==="completed"?" AND h.duration>0 AND h.pos/h.duration>=0.96":"";
+    const show=q.show ? " AND m.show=?" : "";
+    return json(await db.all(
+      "SELECT h.*,m.show,m.name,m.ep,m.season,m.version,coalesce(json_extract(s.meta,'$.title'),s.name) title,json_extract(s.meta,'$.cover') cover,json_extract(s.meta,'$.banner') banner FROM history h JOIN media m ON m.id=h.media JOIN shows s ON s.id=m.show WHERE h.uid=? AND m.active=1 AND m.kind='video' AND s.hidden=0"+filter+show+" ORDER BY h.stamp DESC,h.media DESC LIMIT ? OFFSET ?",
+      uid,...(q.show?[String(q.show)]:[]),limit,offset));
+  }
   if (p === "/api/alerts")
     return json(
       await db.all(
@@ -574,7 +580,7 @@ async function route(req, env) {
     );
     if (!s || (s.hidden && !management)) return json({}, 404);
     const entries = await db.all(
-      `SELECT m.id,m.name,m.season,m.ep,m.kind,CASE WHEN m.manual=1 THEN m.version ELSE coalesce(pr.version,m.version) END version,m.size,h.pos,h.duration,coalesce(c.descr,pr.descr) descr FROM media m LEFT JOIN probes pr ON m.parent=pr.parent AND m.name=pr.name LEFT JOIN history h ON h.media=m.id AND h.uid=? LEFT JOIN media_config c ON c.id=m.id WHERE m.show=? AND m.active=1 AND m.kind IN (${management ? "'video','sub','archive'" : "'video','sub'"}) AND m.name NOT LIKE '%_variant%.m3u8' ORDER BY m.season,m.ep,m.version`,
+      `SELECT m.id,m.name,m.season,m.ep,m.kind,CASE WHEN m.manual=1 THEN m.version ELSE coalesce(pr.version,m.version) END version,m.size,h.pos,h.duration,h.stamp progressStamp,coalesce(c.descr,pr.descr) descr FROM media m LEFT JOIN probes pr ON m.parent=pr.parent AND m.name=pr.name LEFT JOIN history h ON h.media=m.id AND h.uid=? LEFT JOIN media_config c ON c.id=m.id WHERE m.show=? AND m.active=1 AND m.kind IN (${management ? "'video','sub','archive'" : "'video','sub'"}) AND m.name NOT LIKE '%_variant%.m3u8' ORDER BY m.season,m.ep,m.version`,
       uid,
       id,
     );
@@ -606,6 +612,7 @@ async function route(req, env) {
       return json({}, 404);
     if (p === "/api/progress") {
       if (
+        m.kind!=="video" ||
         !Number.isFinite(b.pos) ||
         !Number.isFinite(b.duration) ||
         b.pos < 0 ||
@@ -613,14 +620,15 @@ async function route(req, env) {
         b.pos > b.duration + 1
       )
         return json({}, 400);
+      const currentTime=now();
+      // The optional client timestamp makes retries from a disconnected device
+      // unable to overwrite a later viewing position from another device.
+      if(b.at!=null && (!Number.isFinite(b.at)||b.at<currentTime-7*86400000||b.at>currentTime+300000))
+        return json({},400);
+      const stamp=b.at==null?currentTime:Math.min(currentTime,Math.trunc(b.at));
       await db.run(
-        "INSERT OR REPLACE INTO history SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM media WHERE id=?)",
-        uid,
-        id,
-        b.pos,
-        b.duration,
-        now(),
-        id,
+        "INSERT INTO history(uid,media,pos,duration,stamp) VALUES(?,?,?,?,?) ON CONFLICT(uid,media) DO UPDATE SET pos=excluded.pos,duration=excluded.duration,stamp=excluded.stamp WHERE excluded.stamp>=history.stamp",
+        uid,id,Math.min(b.pos,b.duration),b.duration,stamp
       );
       return ok();
     }
@@ -652,7 +660,8 @@ async function route(req, env) {
           "SELECT min(name) name,count(*) n FROM media WHERE hash IS NOT NULL AND active=1 AND kind='video' GROUP BY hash HAVING count(*)>1 LIMIT 30",
         ),
       });
-    if (p === "/api/admin/telegram" && owner && !post) return json(await telegramAdminStatus(env,db));
+    if (p === "/api/admin/telegram" && owner && !post) return json({...await telegramAdminStatus(env,db),feedbackConfigured:feedbackConfigured(env)});
+    if (p === "/api/admin/feedback-test" && post) return owner && b.confirm===true ? deliverFeedback(env,db,uid,b,true) : json({},403);
     if (p === "/api/admin/users" && owner) {
       if(env.TELEGRAM_BOT_TOKEN) {
         await ensureTelegram(db);
@@ -662,11 +671,10 @@ async function route(req, env) {
     }
     if (p === "/api/admin/search" && q.q) {
       try {
-        const hit = await enrich(env, String(q.q).slice(0, 125), {});
-        return json([hit]);
+        return json(await searchMetadata(env, q.q));
       } catch (e) {
         console.warn("Metadata lookup:", String(e));
-        return json([]);
+        return json({ error: "Metadata providers unavailable" }, 503);
       }
     }
     if (!post) return json({}, 404);
