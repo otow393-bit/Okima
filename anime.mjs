@@ -17,6 +17,7 @@ export function art(s) {
   if (!s) return "";
   try {
     const u = new URL(s);
+    if (u.protocol === "https:" && ["cdn.myanimelist.net", "static.tvmaze.com"].includes(u.hostname)) return u.href;
     return u.protocol === "https:" &&
       /^(s4|s3)\.anilist\.co$/.test(u.hostname) &&
       u.pathname.startsWith("/file/anilistcdn/")

@@ -1,4 +1,5 @@
-import { clean, search } from "./anime.mjs";
+import { clean } from "./anime.mjs";
+import { enrich } from "./metadata.mjs";
 import catalog from "./catalog.json" with { type: "json" };
 export const uuid = () => crypto.randomUUID();
 export const now = () => Date.now();
@@ -180,9 +181,14 @@ async function scan(env, db, d) {
           now(),
           env.AUTO_PUBLISH === "on" ? +!!meta.hidden : 1,
         );
-        if (!old && env.AUTO_IMPORT !== "off" && !prior && !seed.cover)
-          await enqueue(db, "meta:" + show, { show, name });
+        
       }
+    }
+    if (!d.show && env.AUTO_IMPORT !== "off") {
+      const row = await db.one("SELECT meta FROM shows WHERE id=?", show);
+      const m = JSON.parse(row?.meta || "{}");
+      if (!m.manual && (!m.automatic || (env.GEMINI_API_KEY && !m.metadataLocalized)))
+        await enqueue(db, "meta:" + show, { show, name: identify(f.name) });
     }
     if (folder) {
       if (
@@ -321,11 +327,7 @@ export async function tick(env, db) {
       const row = await db.one("SELECT meta FROM shows WHERE id=?", d.show);
       const meta = JSON.parse(row?.meta || "{}");
       if (row && !meta.manual && env.AUTO_IMPORT !== "off") {
-        let hits = (await search(d.name)).filter((x) =>
-          x.aliases.some((a) => norm(a) === norm(d.name)),
-        );
-        if (hits.length !== 1) throw Error("Manual review");
-        const value = { ...meta, ...hits[0], automatic: true };
+        const value = await enrich(env, d.name, meta);
         await db.run(
           "UPDATE shows SET meta=?,updated=? WHERE id=? AND meta=?",
           JSON.stringify(value),
