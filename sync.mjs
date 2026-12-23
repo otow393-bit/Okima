@@ -6,6 +6,7 @@ export const now = () => Date.now();
 export function database(env) {
   const stmt = (s, ...v) => env.DB.prepare(s).bind(...v);
   return {
+    binding: env.DB,
     stmt,
     run: (...a) => stmt(...a).run(),
     one: (...a) => stmt(...a).first(),

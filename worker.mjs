@@ -1,3 +1,4 @@
+import { telegramLogin, telegramConfig, telegramWebhook, clearTelegramCookie, ensureTelegram, getTelegramAccount, publicAccount, createPairCode, claimPairCode, telegramAdminStatus, setupTelegram, toggleTelegramNotifications, notifyTelegram, telegramMaintenance, deleteTelegramAccount } from "./telegram.mjs";
 import { genreIndex, discover } from "./discovery.mjs";
 import { ownerAction, isOwner } from "./admin-auth.mjs";
 import { art } from "./anime.mjs";
@@ -47,15 +48,19 @@ async function route(req, env) {
   const cookies = Object.fromEntries(
     (req.headers.get("Cookie") || "").split("; ").map((v) => v.split("=")),
   );
-  const sid = cookies["__Host-okima"];
+  const sid = cookies["__Host-okima"] || cookies["__Host-okima-tg"];
   const db = database(env),
     q = Object.fromEntries(url.searchParams),
     post = req.method === "POST";
+  // Bot webhooks are server-to-server: use Telegram's secret header, not browser Origin.
+  if (p === "/api/telegram/webhook") return telegramWebhook(req,env,db);
   if (
     req.method !== "GET" &&
     (!post || req.headers.get("Origin") !== env.ORIGIN)
   )
     return json({}, 403);
+  if (p === "/api/telegram/login") return telegramLogin(req,env,db,sid);
+  if (p === "/api/telegram/config" && !post) return json(await telegramConfig(env,db));
   if (
     p === "/api/mirror" &&
     post &&
@@ -151,6 +156,7 @@ async function route(req, env) {
     return redirect(
       "/",
       cookie("state", "", 0),
+      clearTelegramCookie(),
       cookie("okima", value, 604800),
     );
   }
@@ -163,7 +169,7 @@ async function route(req, env) {
       await env.DB.prepare("DELETE FROM sessions WHERE key=?")
         .bind(await digest(sid))
         .run();
-    return redirect("/", cookie("okima", "", 0));
+    return redirect("/", cookie("okima", "", 0), clearTelegramCookie());
   }
   const adminToken = cookies["__Host-okima-owner"];
   if (p === "/api/owner/login" || p === "/api/owner/logout")
@@ -196,6 +202,11 @@ async function route(req, env) {
   if (p === "/api/admin/session")
     return json({ admin, role, email: owner ? null : user?.email });
   if (management && !admin) return json({}, 403);
+  if (p === "/api/telegram/pair" && post)
+    return claimPairCode(req,env,db,user,sid);
+  const telegramMe = p === "/api/me" && env.TELEGRAM_BOT_TOKEN && uid
+    ? await (async () => {await ensureTelegram(db); return publicAccount(await getTelegramAccount(db,uid));})()
+    : null;
   if (
     uid &&
     env.MEMBERS_ONLY === "on" &&
@@ -203,10 +214,12 @@ async function route(req, env) {
     !membership &&
     uid !== env.ADMIN_SUB
   )
-    return p === "/api/me" ? json({ pending: true }) : json({}, 403);
+    return p === "/api/me" ? json({ pending: true, telegram: telegramMe }) : json({}, 403);
   if (p === "/api/me")
     return json({
       email: user?.email,
+      telegram: telegramMe,
+      telegramEnabled: !!env.TELEGRAM_BOT_TOKEN,
       role: user ? "member" : "guest",
       admin: false,
       profile: uid
@@ -244,6 +257,8 @@ async function route(req, env) {
   )
     return json({}, 429);
 
+  if (p === "/api/telegram/pair-code" && post) return createPairCode(req,env,db,user);
+  if (p === "/api/telegram/notifications" && post) return toggleTelegramNotifications(req,env,db,user);
   if (p === "/api/avatar") {
     const imageId = "avatar:" + uid;
     if (!post) {
@@ -379,8 +394,10 @@ async function route(req, env) {
           ),
         ),
       );
-      if (b.action === "remove")
+      if (b.action === "remove") {
         await db.run("DELETE FROM images WHERE id=?", "avatar:" + uid);
+        await deleteTelegramAccount(db,uid);
+      }
       return ok();
     }
     const previous = JSON.parse(
@@ -632,13 +649,14 @@ async function route(req, env) {
           "SELECT min(name) name,count(*) n FROM media WHERE hash IS NOT NULL AND active=1 AND kind='video' GROUP BY hash HAVING count(*)>1 LIMIT 30",
         ),
       });
-    if (p === "/api/admin/users" && owner)
-      return json(
-        await db.all(
-          "SELECT m.*,r.role FROM members m LEFT JOIN roles r ON r.id=m.id ORDER BY email LIMIT 500 OFFSET ?",
-          offset,
-        ),
-      );
+    if (p === "/api/admin/telegram" && owner && !post) return json(await telegramAdminStatus(env,db));
+    if (p === "/api/admin/users" && owner) {
+      if(env.TELEGRAM_BOT_TOKEN) {
+        await ensureTelegram(db);
+        return json(await db.all("SELECT m.*,r.role,t.tg_id telegram_id,t.name telegram_name,t.username telegram_username FROM members m LEFT JOIN roles r ON r.id=m.id LEFT JOIN telegram_accounts t ON t.member=m.id ORDER BY CASE WHEN r.role IS NULL AND m.blocked=0 THEN 0 ELSE 1 END,m.email LIMIT 500 OFFSET ?",offset));
+      }
+      return json(await db.all("SELECT m.*,r.role FROM members m LEFT JOIN roles r ON r.id=m.id ORDER BY email LIMIT 500 OFFSET ?",offset));
+    }
     if (p === "/api/admin/search" && q.q) {
       try {
         const hit = await enrich(env, String(q.q).slice(0, 125), {});
@@ -650,6 +668,11 @@ async function route(req, env) {
     }
     if (!post) return json({}, 404);
     if (p !== "/api/admin/sync-step") await log();
+    if (p === "/api/admin/telegram/setup") {
+      if(!owner) return json({},403);
+      if(b.confirm!==true) return json({},400);
+      return setupTelegram(env,db);
+    }
     if (p === "/api/admin/user" && (!owner || id === env.ADMIN_SUB))
       return json({}, 403);
     if (p === "/api/admin/user" && owner && id !== env.ADMIN_SUB) {
@@ -660,7 +683,12 @@ async function route(req, env) {
           id,
           b.role === "editor" ? "editor" : "member",
         ),
-        db.stmt("DELETE FROM sessions WHERE member=?", id),
+        // Approval can take effect in an already-open Mini App. Revoke blocked
+        // sessions; membership roles are re-read on every authorized request.
+        ...(b.blocked ? [
+          db.stmt("DELETE FROM tickets WHERE session IN (SELECT key FROM sessions WHERE member=?)",id),
+          db.stmt("DELETE FROM sessions WHERE member=?", id)
+        ] : []),
       ]);
       return ok();
     }
@@ -827,6 +855,15 @@ export default {
       if (new Date(evt.scheduledTime).getUTCMinutes() === 0)
         await start(env, db);
       await tick(env, db);
+    }
+    // Existing cron also delivers optional favorites notifications; independent
+    // of Drive sync and limited to a small batch to respect Worker quotas.
+    if (env.TELEGRAM_BOT_TOKEN) {
+      const minute=new Date(evt.scheduledTime||now()).getUTCMinutes();
+      try{
+        if(minute%5===0) await notifyTelegram(env,db);
+        if(minute===30) await telegramMaintenance(env,db);
+      }catch{console.warn("Telegram scheduled work delayed");}
     }
   },
 };

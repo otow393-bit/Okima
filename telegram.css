@@ -1,0 +1,52 @@
+/* Okima Mini App — preserve the cinematic red-black website brand. */
+.telegram-mini{--mini-top:0px;--mini-bottom:0px;--mini-left:0px;--mini-right:0px;--mini-height:100dvh;color-scheme:dark;overscroll-behavior-y:contain}
+.telegram-mini body{padding-bottom:max(env(safe-area-inset-bottom),var(--mini-bottom));min-height:var(--mini-height)}
+.telegram-mini .site-head{padding-top:max(0px,var(--mini-top));padding-left:max(var(--mini-left),12px);padding-right:max(var(--mini-right),12px)}
+.telegram-mini .site-head nav{padding-bottom:calc(6px + max(env(safe-area-inset-bottom),var(--mini-bottom)))}
+.telegram-mini .stage.expanded{padding-top:var(--mini-top);padding-bottom:var(--mini-bottom);padding-inline:max(var(--mini-left),var(--mini-right))}
+.telegram-mini #notice{bottom:calc(72px + var(--mini-bottom))}
+.telegram-mini .site-head .home-link,.telegram-mini .account-option{touch-action:manipulation}
+.mini-gate{position:relative;isolation:isolate;display:grid;align-content:end;justify-items:center;min-height:100vh;min-height:var(--mini-height,100dvh);width:100%;max-width:none;padding:calc(18px + var(--mini-top,0px)) 18px calc(22px + var(--mini-bottom,0px));margin:0;background:#0d090e;overflow:hidden}
+.mini-gate-art{position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,#0d090e09 0%,#0d090e30 35%,#0d090ee8 72%,#0d090e 100%),url("./crimson.webp") 50% 35%/cover}
+.mini-gate-card{width:min(100%,440px);display:grid;gap:14px;justify-items:center;text-align:center;padding:clamp(22px,6vw,36px);border:1px solid #ff77852c;border-radius:26px;background:linear-gradient(155deg,#20121be8,#100b12f7);box-shadow:0 20px 70px #000b;backdrop-filter:blur(16px);min-width:0}
+.mini-gate-card .logo{font-size:clamp(32px,9vw,48px)}
+.mini-gate-kicker{display:flex;align-items:center;justify-content:center;gap:7px;color:#c2b9c5;font:600 10px/1.5 system-ui;letter-spacing:1.2px;direction:ltr}
+.mini-gate-kicker svg{color:#5bbce9;width:16px;height:16px}
+.mini-gate-card h1{font-size:clamp(21px,6vw,29px);margin:0;line-height:1.5}
+.mini-gate-card p,.mini-account-panel p{color:#c6bdc9;font-size:13px;line-height:1.85;margin:0}
+.mini-gate-card button,.mini-gate-card a,.mini-gate-card select,.mini-secondary{min-height:44px;touch-action:manipulation}
+.mini-gate-card button,.mini-gate-card a{width:100%}
+.mini-gate-card select{width:auto;min-width:72px;margin-top:3px}
+.mini-secondary{display:flex;align-items:center;justify-content:center;gap:8px;background:#1a151e;border:1px solid #ffffff22;border-radius:12px;padding:10px 15px;color:#f5eef6;font-weight:650;text-align:center}
+.mini-secondary svg,.mini-account-heading svg{color:#61c5ef}
+.mini-text-button{color:#b9adb9;font-size:13px;background:transparent;border:0;text-align:center;display:grid;place-items:center}
+.mini-pair-form{display:grid;gap:9px;width:100%;text-align:start;font-size:12px}
+.mini-pair-form input{width:100%;min-width:0;letter-spacing:.5px;font:13px monospace}
+.mini-status-icon{display:grid;place-items:center;width:53px;height:53px;border-radius:18px;border:1px solid #ff465b38;background:#f8153220;color:#ff5269}
+.mini-status-icon svg{width:27px;height:27px}
+.mini-loader{width:42px;height:42px;border:3px solid #fff2;border-top-color:#ff173f;border-radius:50%;animation:mini-spin .85s linear infinite;margin:6px}
+@keyframes mini-spin{to{transform:rotate(360deg)}}
+.mini-error{color:#ff95a2!important;font-size:13px;overflow-wrap:anywhere}
+.mini-account-panel,.mini-admin{display:grid;gap:11px;padding:15px;border:1px solid #ffffff15;background:linear-gradient(130deg,#17121a,#0d0a11);border-radius:16px;min-width:0}
+.mini-account-heading{display:flex;align-items:center;gap:11px}
+.mini-account-heading>svg{width:42px;height:42px;padding:8px;border-radius:13px;background:#5bbce91a}
+.mini-account-heading>div{display:grid;gap:3px;min-width:0}
+.mini-account-heading small,.mini-account-user small{color:#b5aabb;font-size:12px}
+.mini-account-user{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid #fff1;padding:3px 0 9px}
+.mini-account-panel .account-option{margin:0;min-height:48px}
+.mini-toggle{width:38px;flex:0 0 38px;height:22px;border-radius:20px;background:#655d66;position:relative;transition:background .15s}
+.mini-toggle:after{content:"";position:absolute;inset:3px auto auto 3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
+.mini-toggle.on{background:#ff173f}.mini-toggle.on:after{transform:translateX(16px)}
+.mini-code{background:#08080d;border:1px solid #ffffff18;border-radius:11px;padding:10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;align-items:center}
+.mini-code bdi{direction:ltr;overflow-wrap:anywhere;font:13px/1.7 monospace;color:#f5eaf7}
+.mini-code small{grid-column:1/-1;color:#b8adbd;font-size:11px}
+.mini-admin-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.mini-admin-metrics>div{display:grid;gap:4px;padding:13px;background:#ffffff05;border:1px solid #ffffff13;border-radius:12px}
+.mini-admin-metrics strong{color:#ff5269;font-size:17px}
+.mini-admin-metrics small{font-size:12px;color:#bfb5c0}
+.mini-admin-user{display:grid;gap:5px;min-width:0;flex:1}
+.mini-admin-user small{overflow-wrap:anywhere;font-size:11px;color:#a8cfe4}
+@media(max-width:920px){.telegram-mini .site-head nav a[href="/browse"]{display:flex}.telegram-mini .site-head nav a{min-width:0;font-size:10px}.telegram-mini main:not(.mini-gate){padding-bottom:calc(80px + var(--mini-bottom))}.telegram-mini .mini-gate{min-height:var(--mini-height,100dvh)}}
+@media(max-width:350px){.telegram-mini .site-head nav a{font-size:9px}.mini-gate{padding-inline:10px}.mini-gate-card{padding:18px 13px}.mini-code{font-size:11px}}
+@media(min-width:700px){.mini-gate{align-content:center}.mini-gate-card{margin-block:36px}}
+@media(prefers-reduced-motion:reduce){.mini-loader{animation:none}}

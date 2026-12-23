@@ -3,13 +3,21 @@ import { createRoot } from "react-dom/client";
 import type Hls from "hls.js";
 import { loadShaka } from "./shaka-loader";
 import "./style.css";
+import "./telegram.css";
+import "./performance.css";
+import { installPageLoader, pageContentReady, setPageLoaderLanguage, assignPage, replacePage, reloadPage } from "./page-loader";
+import { requestJSON, RequestFailure, recoverable } from "./network.mjs";
+import { miniContext, miniSignedOut, clearMiniSignedOut, activateMini, currentTelegram, miniStartPath, rememberMiniPath, takeMiniPath, miniLogout, botLink } from "./telegram-client";
 type Row = Record<string, any>;
 const path = location.pathname.split("/"),
   page = path[1],
   id = path[2],
   params = new URLSearchParams(location.search);
+const stored=(key:string,session=false)=>{try{return (session?sessionStorage:localStorage).getItem(key)||"";}catch{return "";}};
+const storeValue=(key:string,value:string,session=false)=>{try{(session?sessionStorage:localStorage).setItem(key,value);}catch{}};
+const clearValue=(key:string,session=false)=>{try{(session?sessionStorage:localStorage).removeItem(key);}catch{}};
 let me: Row = {},
-  lang = page === "admin" ? "fa" : localStorage.getItem("language") || "fa";
+  lang = page === "admin" ? "fa" : (["en","ar"].includes(stored("language"))?stored("language"):"fa");
 const t = (fa: string, en: string, ar: string) =>
   lang === "en" ? en : lang === "ar" ? ar : fa;
 document.documentElement.dir = lang === "en" ? "ltr" : "rtl";
@@ -28,8 +36,16 @@ function toast(msg: string) {
     }, 4200);
   }
 }
-async function api(route: string, body?: any) {
-  const r = await fetch(
+const connectionMessage = (code:string) => ({
+  offline: t("اتصال اینترنت قطع شده است.", "You're offline.", "لا يوجد اتصال بالإنترنت."),
+  timeout: t("پاسخ سرور طول کشید. دوباره تلاش کن.", "The server took too long. Try again.", "تأخر رد الخادم. حاول مجددًا."),
+  network: t("ارتباط با سرور برقرار نشد.", "Could not connect to the server.", "تعذر الاتصال بالخادم."),
+  invalid_response: t("پاسخ سرور معتبر نبود.", "Invalid server response.", "استجابة الخادم غير صالحة.")
+} as Record<string,string>)[code] || error;
+async function api(route: string, body?: any, signal?: AbortSignal) {
+  let r;
+  try {
+    r = await requestJSON(
     "/api/" + route,
     body === undefined
       ? {}
@@ -40,7 +56,13 @@ async function api(route: string, body?: any) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           },
-  );
+      { signal, timeout: body === undefined ? 10000 : 60000,
+        retries: body === undefined && !route.startsWith("admin/") ? 1 : 0 },
+    );
+  } catch(e) {
+    if (e instanceof RequestFailure) e.message = connectionMessage(e.code);
+    throw e;
+  }
   if (r.status === 503 && route === "admin/translate")
     throw Error("برای ترجمه، ابتدا Workers AI را در کلادفلر فعال کن.");
   if (r.status === 403 && route === "admin/user")
@@ -57,40 +79,64 @@ async function api(route: string, body?: any) {
           )
         : error + " (" + r.status + ")",
     );
-  return r.json();
+  return r.data;
 }
-window.addEventListener("unhandledrejection", (e) => toast(e.reason.message));
-const go = (url: string) => location.assign(url);
-function useLoad(url: string) {
-  const [v, set] = state<any>(null),
-    [n, refresh] = state(0);
+window.addEventListener("unhandledrejection", (e) => {
+  if(e.reason?.code !== "cancelled") toast(e.reason?.message || error);
+});
+const go = assignPage;
+// Only the route's primary data dismisses the initial overlay. Secondary shelves
+// and background refreshes keep their existing local skeletons.
+function usePageReady(ready:boolean){
+  React.useLayoutEffect(()=>{if(ready)pageContentReady();},[ready]);
+}
+function useLoad(url: string): [any, () => void] {
+  const [v, set] = state<any>(null), [n, refresh] = state(0);
+  const retry = React.useCallback(() => refresh(x => x + 1), []);
   effect(() => {
-    let live = true;
+    const controller = new AbortController();
+    let interrupted = false;
     set(null);
-    if (url)
-      api(url)
-        .then((x) => {
-          if (live) set(x);
-        })
-        .catch((e) => {
-          if (live) set({ failure: e.message });
-        });
-    return () => {
-      live = false;
-    };
-  }, [url, n]);
-  return [v, () => refresh(x => x + 1)];
+    const online = () => { if (interrupted) retry(); };
+    window.addEventListener("online", online);
+    if (url) api(url, undefined, controller.signal)
+      .then(x => { if (!controller.signal.aborted) set(x); })
+      .catch(e => {
+        if (controller.signal.aborted) return;
+        interrupted = recoverable(e);
+        set({ failure: e.message, retry });
+      });
+    return () => { controller.abort(); window.removeEventListener("online", online); };
+  }, [url, n, retry]);
+  return [v, retry];
 }
-function Loading({ v }: any) {
-  return v?.failure ? (
-    <button onClick={() => location.reload()}>{v.failure} ↻</button>
-  ) : (
-    <div
-      className="loading"
-      role="status"
-      aria-label={t("در حال بارگذاری", "Loading", "جارٍ التحميل")}
-    />
+function Loading({ v, kind = "panel" }: any) {
+  if (v?.failure) return (
+    <section className="load-error" role="alert">
+      <span>{v.failure}</span>
+      <button type="button" onClick={v.retry || (() => reloadPage())}>{t("تلاش دوباره", "Try again", "حاول مجددًا")} ↻</button>
+    </section>
   );
+  return <section className={"okima-skeleton sk-" + kind} role="status" aria-busy="true"
+    aria-label={t("در حال بارگذاری", "Loading", "جارٍ التحميل")}>
+    {kind === "boot" ? <><Brand/><p>{t("در حال آماده‌سازی اوکیما…", "Preparing Okima…", "جارٍ إعداد أوكيما…")}</p></>
+    : kind === "home" ? <><div className="sk-hero sk-block"/><div className="sk-line sk-block"/><SkeletonCards/></>
+    : kind === "cards" ? <SkeletonCards/> : kind === "show" ? <><div className="sk-video sk-block"/><div className="sk-line sk-block"/><div className="sk-line short sk-block"/></>
+    : <><div className="sk-line sk-block"/><div className="sk-line short sk-block"/><div className="sk-line sk-block"/></>}
+  </section>;
+}
+function SkeletonCards(){
+  return <div className="sk-cards" aria-hidden="true">{Array.from({length:6}, (_, i) =>
+    <div key={i}><div className="sk-block sk-poster"/><div className="sk-block sk-line short"/></div>)}</div>;
+}
+function ConnectionBanner(){
+  const [offline, setOffline] = state(navigator.onLine === false);
+  effect(() => {
+    const update = () => setOffline(navigator.onLine === false);
+    window.addEventListener("online", update); window.addEventListener("offline", update);
+    return () => {window.removeEventListener("online", update);window.removeEventListener("offline", update);};
+  }, []);
+  return offline ? <div className="connection-banner" role="status">{t("اینترنت قطع است · پس از اتصال دوباره تلاش می‌کنیم", "Offline · reconnect to continue", "لا يوجد اتصال · أعد الاتصال للمتابعة")}</div> : null;
 }
 const title = (v: Row) => v.title || v.name;
 const line = (v: Row) =>
@@ -104,20 +150,26 @@ const line = (v: Row) =>
   ]
     .filter(Boolean)
     .join("  ·  ");
-function Art({ src, hero = false }: any) {
+// Reserve the same artwork geometry while fetching; only the real hero is eager.
+const Art = React.memo(function Art({ src, hero = false, priority = false }: any) {
   const [bad, set] = state("");
+  const [loaded, ready] = state("");
+  const classes = hero ? "wide" : "poster";
   return src && bad !== src ? (
     <img
-      className={hero ? "wide" : "poster"}
+      className={classes + (loaded === src ? " art-ready" : " art-loading")}
       alt=""
-      loading={hero ? "eager" : "lazy"}
+      loading={priority ? "eager" : "lazy"}
+      decoding="async"
+      fetchPriority={priority ? "high" : "low"}
       src={src}
+      onLoad={() => ready(src)}
       onError={() => set(src)}
     />
   ) : (
-    <div className={hero ? "wide blank" : "poster blank"} aria-hidden="true" />
+    <div className={classes + " blank"} aria-hidden="true" />
   );
-}
+});
 function Cards({ list, grid = false }: any) {
   return (
     <div className={grid ? "grid" : "rail"}>
@@ -140,6 +192,7 @@ function Cards({ list, grid = false }: any) {
 }
 function History({ alerts = false, short = false }) {
   const [rows] = useLoad(alerts ? "alerts" : "history");
+  usePageReady(!!rows && !short);
   if (!rows || rows.failure) return <Loading v={rows} />;
   const list = short
     ? rows.filter((x: Row) => x.pos / x.duration < 0.96)
@@ -178,13 +231,14 @@ function HomeResume({ catalog }: { catalog: Row[] }) {
   const list = Array.isArray(rows)
     ? rows.filter((x: Row) => x.duration > 0 && x.pos / x.duration < 0.96)
     : [];
+  const shows=React.useMemo(()=>new Map(catalog.map(x=>[x.id,x])),[catalog]);
   if (!list.length) return null;
   return (
     <section className="home-shelf">
       <h2>{t("ادامهٔ تماشا", "Continue watching", "متابعة المشاهدة")}</h2>
       <div className="home-resume-grid">
         {list.map((x: Row, i: number) => {
-          const show = catalog.find((r) => r.id === x.show);
+          const show = shows.get(x.show);
           return (
             <a
               className="home-resume"
@@ -338,6 +392,7 @@ function Shelf({
   list: Row[];
   skip?: Row[];
 }) {
+  if (!list || (list as any).failure) return <section className="home-shelf"><h2>{label}</h2><Loading v={list} kind="cards"/></section>;
   if (!Array.isArray(list) || !list.length) return null;
   if (
     skip &&
@@ -359,7 +414,8 @@ function Home() {
     [movies] = useLoad("list?movie=1&sort=score"),
     [recent] = useLoad("list?sort=latest"),
     [i, slide] = state(0);
-  if (!rows || rows.failure) return <Loading v={rows} />;
+  usePageReady(!!rows);
+  if (!rows || rows.failure) return <Loading v={rows} kind="home" />;
   const hero = rows.filter((r: Row) => r.featured),
     pool = hero.length ? hero : rows.slice(0, 5),
     v = pool[i];
@@ -377,7 +433,7 @@ function Home() {
     <div className="home-page">
       <section className="hero home-feature">
         <div className="home-art">
-          <Art hero src={v.banner || v.cover} />
+          <Art hero priority src={v.banner || v.cover} />
         </div>
         <div className="home-copy">
           <span className="home-kicker">
@@ -446,6 +502,7 @@ function Catalog() {
   const [busy, loading] = state(true),
     [mode, status] = state(""),
     [failure, fail] = state("");
+  usePageReady(!busy);
   const [request, run] = state(() => ({
     filter: input,
     smart: params.has("q") && params.get("smart") === "1",
@@ -461,6 +518,7 @@ function Catalog() {
     }
   });
   const serial = useRef(0);
+  const activeRequest = useRef<AbortController | null>(null);
   const { filter, smart } = request;
   const ranked = !!(filter.q?.trim() || filter.genres);
   const saved = !!input.saved;
@@ -499,6 +557,7 @@ function Catalog() {
       location.pathname + (url.size ? "?" + url : ""),
     );
     serial.current++;
+    activeRequest.current?.abort();
     change(data);
     run({ filter: cleaned, smart: ai && !!cleaned.q });
     fail("");
@@ -524,11 +583,14 @@ function Catalog() {
   }
   async function load(start: number) {
     const seq = ++serial.current;
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
     loading(true);
     fail("");
     try {
       if (ranked) {
-        const result = await api("search", { ...filter, smart });
+        const result = await api("search", { ...filter, smart }, controller.signal);
         if (seq === serial.current) {
           update(result.items);
           status(result.mode);
@@ -538,7 +600,7 @@ function Catalog() {
         const url = new URLSearchParams(filter);
         url.set("offset", String(start));
         if (!url.has("sort")) url.set("sort", "latest");
-        const list = await api("list?" + url);
+        const list = await api("list?" + url, undefined, controller.signal);
         if (seq === serial.current) {
           update((old) => (start ? [...old, ...list] : list));
           next(list.length === 24);
@@ -555,6 +617,7 @@ function Catalog() {
     return () => {
       clearTimeout(timer);
       serial.current++;
+      activeRequest.current?.abort();
     };
   }, [request]);
   const hints = [
@@ -736,7 +799,7 @@ function Catalog() {
             <button
               onClick={() => {
                 save([]);
-                localStorage.removeItem("terms");
+                clearValue("terms");
               }}
             >
               {t("پاک کردن سابقه", "Clear history", "مسح السجل")}
@@ -768,7 +831,7 @@ function Catalog() {
             )
           )}
         </div>
-        {rows.length === 1 ? (
+        {busy && rows.length === 0 ? <Loading kind="cards"/> : rows.length === 1 ? (
           <div className="home-shelf single-result">
             <SoloCard item={rows[0]} />
           </div>
@@ -878,6 +941,8 @@ function Watch({ s, m, list }: any) {
     [embedded, setEmbedded] = state<any[]>([]),
     [embeddedId, setEmbeddedId] = state(-1),
     ref = useRef<HTMLVideoElement>(null),
+    resumeAt = useRef(0),
+    cleanupMedia = useRef<Promise<void>>(Promise.resolve()),
     [failed, fail] = state(false),
     [attempt, retry] = state(0),
     [engine, engineSet] = state<Hls | null>(null),
@@ -1003,24 +1068,14 @@ function Watch({ s, m, list }: any) {
     if (ref.current)
       for (const tr of Array.from(ref.current.textTracks)) tr.mode = "disabled";
   }
-  const ep = list.filter((x: Row) => x.ep === m.ep && x.season === m.season),
-    firstNext = list.find(
-      (x: Row) => x.season > m.season || (x.season === m.season && x.ep > m.ep),
-    ),
-    next =
-      list.find(
-        (x: Row) =>
-          x.season === firstNext?.season &&
-          x.ep === firstNext?.ep &&
-          x.version === m.version,
-      ) || firstNext;
+  const {ep,next,marks,subs}=React.useMemo(()=>{
+    const ep=list.filter((x:Row)=>x.ep===m.ep&&x.season===m.season),
+      firstNext=list.find((x:Row)=>x.season>m.season||(x.season===m.season&&x.ep>m.ep));
+    return {ep,next:list.find((x:Row)=>x.season===firstNext?.season&&x.ep===firstNext?.ep&&x.version===m.version)||firstNext,
+      marks:s.marks.find((x:Row)=>x.season===m.season&&x.ep===m.ep),
+      subs:s.entries.filter((x:Row)=>x.kind==="sub"&&x.ep===m.ep&&x.season===m.season)};
+  },[s,m,list]);
   const link = (x: Row) => "/watch/" + s.id + "/" + x.id;
-  const marks = s.marks.find(
-    (x: Row) => x.season === m.season && x.ep === m.ep,
-  );
-  const subs = s.entries.filter(
-    (x: Row) => x.kind === "sub" && x.ep === m.ep && x.season === m.season,
-  );
   effect(() => {
     let live = true,
       h: Hls | undefined,
@@ -1028,9 +1083,13 @@ function Watch({ s, m, list }: any) {
       last = 0,
       fallback = false;
     const v = ref.current!;
-    const persist = () => {
-      if (v.currentTime > 0 && Number.isFinite(v.duration))
-        fetch("/api/progress", {
+    const controller = new AbortController();
+    let lastSaved=-1;
+    const persist = (force=false) => {
+      if (navigator.onLine!==false && v.currentTime > 0 && Number.isFinite(v.duration)
+          && (force || Math.abs(lastSaved-v.currentTime)>1)){
+        lastSaved=v.currentTime;
+        void fetch("/api/progress", {
           method: "POST",
           keepalive: true,
           headers: { "Content-Type": "application/json" },
@@ -1039,13 +1098,17 @@ function Watch({ s, m, list }: any) {
             pos: v.currentTime,
             duration: v.duration,
           }),
-        });
+        }).catch(()=>{lastSaved=-1;});
+      }
     };
+    const persistOnHide=()=>{if(document.hidden)persist(true);};
+    const persistOnExit=()=>persist(true);
     v.onloadedmetadata = () => {
       setDuration(v.duration);
-      const at = Number(sessionStorage.getItem("continue:" + m.id));
-      sessionStorage.removeItem("continue:" + m.id);
-      if (at > 0 && at < v.duration) v.currentTime = at;
+      const at = Number(stored("continue:" + m.id,true));
+      clearValue("continue:" + m.id,true);
+      if(resumeAt.current>0 && resumeAt.current<v.duration){v.currentTime=resumeAt.current;resumeAt.current=0;}
+      else if (at > 0 && at < v.duration) v.currentTime = at;
       else if (m.pos && m.pos / m.duration < 0.96) v.currentTime = m.pos;
       v.playbackRate = +me.profile.speed || 1;
       setRate(v.playbackRate);
@@ -1057,14 +1120,18 @@ function Watch({ s, m, list }: any) {
         persist();
       }
     };
-    v.onpause = persist;
+    v.onpause = () => persist();
     v.onended = () => {
       persist();
       if (next && me.profile.auto !== false) go(link(next));
     };
-    window.addEventListener("pagehide", persist);
+    window.addEventListener("pagehide", persistOnExit);
+    document.addEventListener("visibilitychange",persistOnHide);
+    window.addEventListener("online",persistOnExit);
     async function init() {
-      const { url } = await api("ticket", { id: m.id });
+      await cleanupMedia.current;
+      if(!live)return;
+      const { url } = await api("ticket", { id: m.id }, controller.signal);
       if (!live) return;
       if (/\.mkv$/i.test(m.name)) {
         try {
@@ -1074,6 +1141,7 @@ function Watch({ s, m, list }: any) {
           if (!lib.Player.isBrowserSupported()) throw Error("Unsupported browser");
           sh = new lib.Player();
           shakaRef.current = sh;
+          sh.configure({streaming:{bufferingGoal:22,rebufferingGoal:2,bufferBehind:15}});
           await sh.attach(v);
           if (!live) return;
           await sh.load(new URL(url, location.origin).href, undefined, "video/x-matroska");
@@ -1107,7 +1175,7 @@ function Watch({ s, m, list }: any) {
         : null;
       if (!live) return;
       if (Player?.isSupported()) {
-        h = new Player();
+        h = new Player({maxBufferLength:25,maxMaxBufferLength:45,backBufferLength:20,maxBufferSize:32*1024*1024,capLevelToPlayerSize:true});
         h.on(Player.Events.ERROR, (_, x) => {
           if (!x.fatal) return;
           if (!fallback) {
@@ -1149,19 +1217,26 @@ function Watch({ s, m, list }: any) {
         h.attachMedia(v);
       } else v.src = url;
     }
-    init().catch(() => fail(true));
+    init().catch(() => {if(live)fail(true);});
     return () => {
       live = false;
-      window.removeEventListener("pagehide", persist);
+      controller.abort();
+      window.removeEventListener("pagehide", persistOnExit);
+      document.removeEventListener("visibilitychange",persistOnHide);
+      window.removeEventListener("online",persistOnExit);
       persist();
-      h?.destroy();
-      if (sh) void sh.destroy().catch(() => {});
-      shakaRef.current = null;
       v.onpause = null;
       v.ontimeupdate = null;
       v.onended = null;
       v.onloadedmetadata = null;
-      v.replaceChildren();
+      shakaRef.current = null;
+      h?.destroy();
+      v.pause();
+      // Release decoder, source buffers and network activity before attaching a new engine.
+      cleanupMedia.current=Promise.resolve(sh?sh.destroy():undefined).catch(()=>{}).then(()=>{
+        v.removeAttribute("src");
+        v.load();
+      });
     };
   }, [attempt]);
   const [menu, setMenu] = state(""),
@@ -1174,8 +1249,19 @@ function Watch({ s, m, list }: any) {
     [tracks, setTracks] = state<string[]>([]);
   const [feedback, say] = state(""),
     [buffering, wait] = state(true),
+    [slow, setSlow] = state(false),
     [subActive, enable] = state(true),
     [remote, busy] = state(false);
+  effect(()=>{
+    setSlow(false);
+    if(!buffering||failed)return;
+    const timer=window.setTimeout(()=>setSlow(true),12000);
+    return()=>window.clearTimeout(timer);
+  },[buffering,failed,attempt]);
+  const resetPlayback=()=>{
+    if(ref.current?.currentTime && Number.isFinite(ref.current.currentTime))resumeAt.current=ref.current.currentTime;
+    fail(false);wait(true);setSlow(false);engineSet(null);setTracks([]);setEmbedded([]);setEmbeddedId(-1);setLevel(-1);retry(n=>n+1);
+  };
   const hide = useRef(0),
     hint = useRef(0),
     tapTimer = useRef(0);
@@ -1258,6 +1344,12 @@ function Watch({ s, m, list }: any) {
         window.clearTimeout(timer.current);
     };
   }, []);
+  effect(()=>{
+    if(!miniContext()||(!cinema&&!full))return;
+    const tg=currentTelegram();
+    try{tg?.disableVerticalSwipes?.();tg?.enableClosingConfirmation?.();}catch{}
+    return()=>{try{tg?.enableVerticalSwipes?.();tg?.disableClosingConfirmation?.();}catch{}};
+  },[cinema,full]);
   effect(() => {
     if (!cinema) return;
     const old = document.body.style.overflow;
@@ -1438,10 +1530,7 @@ function Watch({ s, m, list }: any) {
                         e.preventDefault();
                         updateMenu(menu);
                       } else
-                        sessionStorage.setItem(
-                          "continue:" + x.id,
-                          String(ref.current!.currentTime),
-                        );
+                        storeValue("continue:" + x.id,String(ref.current!.currentTime),true);
                     }}
                   >
                     <bdi>{versionLabel(x, i, ep.length)}</bdi>
@@ -1674,7 +1763,9 @@ function Watch({ s, m, list }: any) {
             onError={() => fail(true)}
             onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
             onWaiting={() => wait(true)}
+            onStalled={() => {if(ref.current && ref.current.readyState<3)wait(true);}}
             onCanPlay={() => wait(false)}
+            onLoadedData={()=>wait(false)}
             onClick={press}
             onPlaying={() => {
               wait(false);
@@ -1838,24 +1929,11 @@ function Watch({ s, m, list }: any) {
         </div>
         {panel}
       </div>
-      {failed && (
-        <div className="retry">
-          {t(
-            "پخش این نسخه ممکن نیست.",
-            "Unable to play this version.",
-            "تعذر تشغيل هذه النسخة.",
-          )}
-          <button
-            onClick={() => {
-              fail(false);
-              wait(true);
-              engineSet(null);
-              setTracks([]);
-              setEmbedded([]); setEmbeddedId(-1);
-              setLevel(-1);
-              retry((n) => n + 1);
-            }}
-          >
+      {(failed||slow) && (
+        <div className="retry" role="status">
+          {failed?t("پخش این نسخه ممکن نیست.","Unable to play this version.","تعذر تشغيل هذه النسخة."):
+            <span className="slow-message">{t("بارگذاری ویدیو طول کشیده؛ در صورت نیاز با حفظ موقعیت پخش دوباره تلاش کن.","Video is taking longer than expected. Retry from your current position.","استغرق الفيديو وقتًا أطول. أعد المحاولة من موضعك الحالي.")}</span>}
+          <button onClick={resetPlayback}>
             {t("تلاش دوباره", "Retry", "إعادة المحاولة")}
           </button>
         </div>
@@ -2088,14 +2166,22 @@ const EpisodeList = React.memo(function EpisodeList({
 }) {
   const [season, change] = state(current?.season),
     [pick, picking] = state(false);
-  const seasons = new Map<number, Map<number, Row[]>>();
-  for (const x of list) {
-    if (!seasons.has(x.season)) seasons.set(x.season, new Map());
-    const group = seasons.get(x.season)!;
-    if (!group.has(x.ep)) group.set(x.ep, []);
-    group.get(x.ep)!.push(x);
-  }
+  const seasons = React.useMemo(()=>{
+    const map = new Map<number, Map<number, Row[]>>();
+    for(const x of list){
+      if(!map.has(x.season))map.set(x.season,new Map());
+      const group=map.get(x.season)!;
+      if(!group.has(x.ep))group.set(x.ep,[]);
+      group.get(x.ep)!.push(x);
+    }
+    return map;
+  },[list]);
   const group = seasons.get(season),
+    episodes = React.useMemo(()=>Array.from(group?.values() || []),[group]),
+    perPage = 48,
+    [batch,setBatch]=state(()=>Math.max(0,Math.floor(episodes.findIndex(v=>v.some(x=>x.id===current?.id))/perPage))),
+    pageCount=Math.max(1,Math.ceil(episodes.length/perPage)),
+    chunk=Math.min(batch,pageCount-1),
     box = useRef<HTMLDivElement>(null),
     nav = useRef<HTMLDivElement>(null);
   effect(() => {
@@ -2113,7 +2199,7 @@ const EpisodeList = React.memo(function EpisodeList({
     const el = box.current,
       active = el?.querySelector<HTMLElement>(".now");
     if (el) el.scrollTop = active ? Math.max(0, active.offsetTop - 90) : 0;
-  }, [season, pick]);
+  }, [season, pick, chunk]);
   if (!list.length)
     return (
       <p>
@@ -2146,6 +2232,7 @@ const EpisodeList = React.memo(function EpisodeList({
               dir={direction}
               onClick={() => {
                 change(n);
+                setBatch(n===current?.season?Math.max(0,Math.floor(Array.from(map.values()).findIndex(v=>v.some(x=>x.id===current?.id))/perPage)):0);
                 picking(false);
               }}
             >
@@ -2160,7 +2247,14 @@ const EpisodeList = React.memo(function EpisodeList({
         </div>
         {!pick && (
           <div className="ep-rows" ref={box}>
-            {Array.from(group?.values() || [], (variants) => {
+            {pageCount>1 && <div className="ep-pages">
+              <button type="button" disabled={chunk===0} onClick={()=>setBatch(chunk-1)} aria-label={t("قسمت‌های قبلی","Previous episodes","الحلقات السابقة")}>‹</button>
+              <select aria-label={t("بازه قسمت‌ها","Episode range","نطاق الحلقات")} value={chunk} onChange={e=>setBatch(+e.target.value)}>
+                {Array.from({length:pageCount},(_,i)=><option key={i} value={i}>{episodes[i*perPage][0].ep} – {episodes[Math.min(episodes.length-1,(i+1)*perPage-1)][0].ep}</option>)}
+              </select>
+              <button type="button" disabled={chunk===pageCount-1} onClick={()=>setBatch(chunk+1)} aria-label={t("قسمت‌های بعدی","More episodes","الحلقات التالية")}>›</button>
+            </div>}
+            {episodes.slice(chunk*perPage,(chunk+1)*perPage).map((variants) => {
               const active = variants.find((x) => x.id === current?.id),
                 x =
                   active ||
@@ -2236,6 +2330,9 @@ function Story({ text }: { text: string }) {
       if (!expanded) setLong(p.scrollHeight > p.clientHeight + 1);
     };
     check();
+    if(typeof ResizeObserver==="undefined"){
+      window.addEventListener("resize",check);return()=>window.removeEventListener("resize",check);
+    }
     const ro = new ResizeObserver(check);
     ro.observe(p);
     return () => ro.disconnect();
@@ -2308,8 +2405,10 @@ function Show({
       s.status
     ] || s.status;
   const status = statuses[statusKey as keyof typeof statuses] || s.status;
-  const count = new Set(list.map((x: Row) => x.season)).size;
-  const total = new Set(list.map((x: Row) => [x.season, x.ep].join(":"))).size;
+  const {count,total}=React.useMemo(()=>({
+    count:new Set(list.map((x:Row)=>x.season)).size,
+    total:new Set(list.map((x:Row)=>[x.season,x.ep].join(":"))).size
+  }),[list]);
   const format = s.movie
     ? t("فیلم", "Movie", "فيلم")
     : t("سریال", "Series", "مسلسل");
@@ -2320,6 +2419,11 @@ function Show({
       : t("شروع تماشا", "Watch now", "شاهد الآن");
   const share = async () => {
     try {
+      if(miniContext()&&currentTelegram()?.openTelegramLink){
+        const cfg=await telegramApi("telegram/config");
+        const link=botLink(cfg.username,s.id);
+        if(link){currentTelegram().openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(link)+"&text="+encodeURIComponent(title(s)));return;}
+      }
       if (navigator.share)
         await navigator.share({ title: title(s), url: location.href });
       else {
@@ -2344,7 +2448,7 @@ function Show({
         {player ||
           (first ? (
             <a className="cover-play" href={watchLink(s, first)}>
-              <Art hero src={s.banner || s.cover} />
+              <Art hero priority src={s.banner || s.cover} />
               <span>
                 <PlayerIcon name="play" />
                 {playLabel}
@@ -2352,7 +2456,7 @@ function Show({
             </a>
           ) : (
             <div className="cover-play">
-              <Art hero src={s.banner || s.cover} />
+              <Art hero priority src={s.banner || s.cover} />
             </div>
           ))}
       </div>
@@ -2360,7 +2464,7 @@ function Show({
         {" "}
         <section className="synopsis" dir={direction}>
           <div className="backdrop">
-            <Art hero src={s.banner || s.cover} />
+            <Art hero priority src={s.banner || s.cover} />
           </div>
           <h1>
             <bdi>{title(s)}</bdi>
@@ -2494,7 +2598,8 @@ function Show({
 }
 function Details() {
   const [s] = useLoad("show?id=" + encodeURIComponent(id));
-  if (!s || s.failure) return <Loading v={s} />;
+  usePageReady(!!s);
+  if (!s || s.failure) return <Loading v={s} kind="show" />;
   const list = s.entries.filter((x: Row) => x.kind === "video").map(unpack),
     m = list.find((x: Row) => x.id === path[3]);
   return m ? <Watch s={s} m={m} list={list} /> : <Show s={s} list={list} />;
@@ -2576,7 +2681,7 @@ function AvatarEditor() {
         body: remove ? JSON.stringify({ remove: true }) : body,
       });
       if (!r.ok) throw Error();
-      location.reload();
+      reloadPage();
     } catch {
       toast(error);
       setBusy(false);
@@ -2650,6 +2755,7 @@ function AvatarEditor() {
   );
 }
 function Account() {
+  usePageReady(true);
   const [rows] = useLoad("history"),
     [catalog] = useLoad("list"),
     [editing, setEditing] = state(false);
@@ -2684,7 +2790,7 @@ function Account() {
         >
           <ProfileAvatar value={me.profile.avatar} />
         </button>
-        <strong>{me.profile.name || me.email.split("@")[0]}</strong>
+        <strong>{me.profile.name || me.telegram?.name || me.email.split("@")[0]}</strong>
         <button
           type="button"
           className="account-edit"
@@ -2764,6 +2870,7 @@ function Account() {
                 )}
         </div>
       )}
+      <TelegramAccountPanel/>
       <div className="account-options">
         <label className="account-option">
           <AccountIcon name="globe" />
@@ -2772,8 +2879,8 @@ function Account() {
             aria-label="Language"
             value={lang}
             onChange={(e) => {
-              localStorage.setItem("language", e.target.value);
-              location.reload();
+              storeValue("language", e.target.value);
+              reloadPage();
             }}
           >
             <option value="fa">فارسی</option>
@@ -2781,7 +2888,7 @@ function Account() {
             <option value="ar">العربية</option>
           </select>
         </label>
-        <form method="post" action="/api/logout">
+        <form method="post" action="/api/logout" onSubmit={e=>{if(miniContext()){e.preventDefault();void miniLogout();}}}>
           <button className="account-option">
             <AccountIcon name="logout" />
             <span>{t("خروج از حساب", "Sign out", "تسجيل الخروج")}</span>
@@ -2796,7 +2903,7 @@ function AccountSettings() {
   const [sessions] = useLoad("sessions");
   return (
     <>
-      <h2>{me.email}</h2>
+      <h2>{me.telegram?.name || me.email}</h2>
       <AvatarEditor />
       <form
         className="stack"
@@ -2805,7 +2912,7 @@ function AccountSettings() {
           await api("account", {
             ...Object.fromEntries(new FormData(e.currentTarget)),
           });
-          location.reload();
+          reloadPage();
         }}
       >
         <label>
@@ -2826,7 +2933,7 @@ function AccountSettings() {
           </p>
         ))}
       <div className="flex">
-        <form method="post" action="/api/logout">
+        <form method="post" action="/api/logout" onSubmit={e=>{if(miniContext()){e.preventDefault();void miniLogout();}}}>
           <button>{t("خروج", "Sign out", "تسجيل الخروج")}</button>
         </form>
         {["logoutAll", "remove"].map((action) => (
@@ -2849,7 +2956,7 @@ function AccountSettings() {
                 )
               ) {
                 await api("account", { action });
-                go("/");
+                if(miniContext())void miniLogout();else go("/");
               }
             }}
           >
@@ -2870,6 +2977,7 @@ function Users() {
   const [query, setQuery] = state("");
   const [filter, setFilter] = state("all");
   const [users, refresh] = useLoad("admin/users?" + params);
+  usePageReady(!!users);
   if (!users || users.failure) return <Loading v={users} />;
   const offset = Number(params.get("offset") || 0);
   return (
@@ -2885,7 +2993,7 @@ function Users() {
       {users.length === 0 && <p>کاربری برای نمایش وجود ندارد.</p>}
       <div className="admin-user-filter">
         <input
-          placeholder="جست‌وجوی ایمیل"
+          placeholder="جست‌وجوی نام، ایمیل یا شناسهٔ تلگرام"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -2903,7 +3011,7 @@ function Users() {
       {users
         .filter(
           (u: Row) =>
-            String(u.email).toLowerCase().includes(query.toLowerCase()) &&
+            [u.email,u.telegram_name,u.telegram_username,u.telegram_id].some(v=>String(v||"").toLowerCase().includes(query.toLowerCase())) &&
             (filter === "all" ||
               (filter === "pending" && !u.role && !u.blocked) ||
               (filter === "blocked" && u.blocked) ||
@@ -2911,7 +3019,7 @@ function Users() {
         )
         .map((u: Row) => (
           <div className="admin-user-card box" key={u.id}>
-            <bdi>{u.email}</bdi>
+            <div className="mini-admin-user"><bdi>{u.telegram_name||u.email}</bdi>{u.telegram_id&&<small dir="ltr">Telegram · {u.telegram_username?"@"+u.telegram_username:"ID "+u.telegram_id} {!String(u.id).startsWith("telegram:")&&" · "+u.email}</small>}</div>
             <small>
               {u.blocked
                 ? "مسدودشده"
@@ -2970,6 +3078,7 @@ function Editor() {
     [ed, set] = state<Row>({}),
     [hits, results] = state<Row[]>([]),
     [preview, show] = state(false);
+  usePageReady(!!s);
   if (!s || s.failure) return <Loading v={s} />;
   const v = { ...s, ...ed },
     update = (k: string, value: any) => set((old) => ({ ...old, [k]: value }));
@@ -3293,8 +3402,10 @@ function AdminNavigation() {
     ["/admin?tab=drive", "گوگل درایو", "history"],
     ["/admin?tab=reports", "گزارش‌ها", "list"],
   ];
-  if (me.role === "owner")
+  if (me.role === "owner") {
     links.splice(1, 0, ["/admin/users", "کاربران", "user"]);
+    links.push(["/admin?tab=telegram","تلگرام","bell"]);
+  }
   return (
     <aside className="admin-sidebar">
       <strong>پنل مدیریت</strong>
@@ -3314,7 +3425,7 @@ function AdminNavigation() {
               ? "admin-active"
               : ""
           }
-          onClick={() => location.assign(url)}
+          onClick={() => assignPage(url)}
         >
           <AccountIcon name={icon} />
           {label}
@@ -3335,13 +3446,14 @@ function Admin() {
     [selected, pick] = state<string[]>([]),
     [rows, reload] = useLoad("admin/list?" + params);
   const tab = params.get("tab") || "dashboard";
+  usePageReady(!id && !(tab==="telegram"&&me.role==="owner") && !!(stats?.failure||rows?.failure||(stats&&rows)));
   // Keep progress visible, even when cron is doing the work.
   effect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
   effect(() => {
-    if (id || syncing) return;
+    if (id || syncing || tab==="telegram") return;
     let live = true;
     const poll = async () => {
       try {
@@ -3417,6 +3529,7 @@ function Admin() {
       </>
     );
   if (id) return <Editor />;
+  if (tab==="telegram" && me.role==="owner") return <TelegramAdmin/>;
   if (!stats || stats.failure || !rows || rows.failure)
     return <Loading v={stats?.failure ? stats : rows} />;
   return (
@@ -3677,8 +3790,8 @@ function Language() {
       aria-label="Language"
       value={lang}
       onChange={(e) => {
-        localStorage.setItem("language", e.target.value);
-        location.reload();
+        storeValue("language", e.target.value);
+        reloadPage();
       }}
     >
       <option value="fa">FA</option>
@@ -3828,6 +3941,9 @@ function Header({ catalog }: { catalog?: CatalogSearch }) {
   );
 }
 function Welcome({ pending = false }) {
+  usePageReady(true);
+  const [telegramConfig]=useLoad("telegram/config");
+  const tgLink=botLink(telegramConfig?.username||"");
   return (
     <main className="owner welcome">
       <section>
@@ -3846,7 +3962,7 @@ function Welcome({ pending = false }) {
                 "تم استلام طلبك. سجّل الدخول بعد موافقة المسؤول.",
               )}
             </p>
-            <form method="post" action="/api/logout">
+            <form method="post" action="/api/logout" onSubmit={e=>{if(miniContext()){e.preventDefault();void miniLogout();}}}>
               <button>{t("خروج", "Sign out", "خروج")}</button>
             </form>
           </>
@@ -3869,6 +3985,7 @@ function Welcome({ pending = false }) {
             </a>
           </>
         )}
+        {!pending&&tgLink&&<a className="mini-secondary" href={tgLink}><TelegramIcon/>{t("ورود با اپ تلگرام","Open Telegram app","افتح تطبيق تلغرام")}</a>}
         <Language />
       </section>
     </main>
@@ -3884,15 +4001,244 @@ function SiteLayout({
   return (
     <>
       <Header catalog={catalog} />
+      <ConnectionBanner/>
       <main>{children}</main>
       <aside id="notice" role="status" />
     </>
   );
 }
+function TelegramIcon(){
+  return <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M21 3 3.8 9.7c-1.1.4-1.1 1 .1 1.4l4.4 1.4 1.8 5.7c.2.7.5.8 1.1.4l2.5-2.4 4.7 3.4c.8.6 1.2.2 1.4-.7l3-14.4c.2-1.1-.6-1.9-1.8-1.5Z" fill="currentColor"/><path d="m8.3 12.5 9.5-6.1-7.5 7.8-.2 4.1" stroke="#0f1218" strokeWidth="1.15" strokeLinejoin="round"/></svg>;
+}
+const telegramError=(code:string)=>({
+  telegram_disabled:t("اتصال تلگرام هنوز توسط مدیر فعال نشده است.","Telegram is not configured yet.","لم يتم ربط تلغرام بعد."),
+  blocked:t("دسترسی این حساب مسدود شده است.","This account is blocked.","هذا الحساب محظور."),
+  invalid_or_expired:t("نشست تلگرام منقضی یا نامعتبر است؛ اپ را ببند و دوباره از ربات باز کن.","Your launch has expired. Reopen Okima from the bot.","انتهت صلاحية الجلسة. أعد فتح التطبيق."),
+  reopen:t("برای ورود دوباره، اپ را ببند و از ربات باز کن.","Close and reopen the app from the bot.","أغلق التطبيق وافتحه من البوت."),
+  invalid_code:t("کد اتصال نامعتبر یا منقضی است.","Invalid or expired link code.","رمز الربط غير صالح أو منتهٍ."),
+  pair_unavailable:t("اتصال فقط برای حساب تلگرامیِ تازه و تأییدنشده و حساب گوگلِ عضو امکان‌پذیر است.","Pairing requires a new pending Telegram account and an approved Google member.","الربط يتطلب حساب تلغرام جديدًا وعضو Google معتمدًا."),
+  open_bot_first:t("ابتدا گفت‌وگو با ربات را شروع کن و اجازهٔ ارسال پیام بده.","Start the bot and allow messages first.","ابدأ البوت واسمح بالرسائل."),
+  rate:t("کمی صبر کن و دوباره امتحان کن.","Try again shortly.","حاول مجددًا بعد قليل."),
+  missing_secrets:"توکن و Secret وب‌هوک را در تنظیمات Cloudflare ذخیره کن.",
+  webhook_failed:"تنظیم وب‌هوک ناموفق بود. تنظیمات ربات و Secret را بررسی کن.",
+  bot_unavailable:"توکن ربات معتبر نیست یا ارتباط با تلگرام برقرار نشد."
+} as Record<string,string>)[code]||error;
+async function telegramApi(route:string,body?:any,signal?:AbortSignal,timeout=10000){
+  const r=await requestJSON("/api/"+route,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}, {signal,timeout,retries:0});
+  if(!r.ok)throw Error(r.data?.error||"network");
+  return r.data;
+}
+const telegramProblem=(e:any)=>e instanceof RequestFailure ? connectionMessage(e.code)
+  : /^Telegram SDK/i.test(e?.message||"") ? t("اتصال به سرویس تلگرام برقرار نشد. دوباره تلاش کن.","Could not load Telegram. Try again.","تعذر تحميل تلغرام. حاول مجددًا.")
+  : telegramError(e instanceof Error?e.message:"network");
+function MiniGate({resume=false}:{resume?:boolean}){
+  const [status,setStatus]=state<"loading"|"pending"|"error"|"ready">("loading");
+  usePageReady(status==="pending"||status==="error");
+  const [problem,setProblem]=state("");
+  const [person,setPerson]=state<Row|null>(null);
+  const [cfg,setCfg]=state<Row|null>(null);
+  const [code,setCode]=state("");
+  const [pairing,setPairing]=state(false);
+  const [busy,setBusy]=state(false);
+  const [attempt,repeat]=state(0);
+  const pollNow=useRef<()=>void>(()=>{});
+  const [polling,setPolling]=state(false);
+  effect(()=>{
+    if(status!=="error")return;
+    const controller=new AbortController();
+    void telegramApi("telegram/config",undefined,controller.signal).then(x=>{if(!controller.signal.aborted)setCfg(x);}).catch(()=>{});
+    return()=>controller.abort();
+  },[status]);
+  effect(()=>{
+    let live=true;
+    const controller=new AbortController();
+    setProblem("");
+    const run=async()=>{
+      try{
+        const tg=await activateMini();
+        if(!live)return;
+        if(!tg?.initData){setStatus("error");setProblem(t("این اپ را از ربات رسمی اوکیما در تلگرام باز کن.","Open this app from the official Okima Telegram bot.","افتح التطبيق من بوت أوكيما الرسمي."));return;}
+        if(miniSignedOut()){setStatus("error");setProblem(telegramError("reopen"));return;}
+        if(resume){
+          const current=await telegramApi("me",undefined,controller.signal);
+          if(!live)return;
+          if(current.telegram && current.pending){
+            setPerson(current.telegram);setStatus("pending");return;
+          }
+        }
+        // Every launch at /telegram authenticates signed initData server-side,
+        // even if another web account already has an old session in the webview.
+        const signed=await telegramApi("telegram/login",{initData:tg.initData},controller.signal,15000);
+        if(!live)return;
+        setPerson(signed.telegram);
+        rememberMiniPath(miniStartPath(signed.startParam));
+        if(signed.pending){setStatus("pending");return;}
+        setStatus("ready");
+        const verified=await telegramApi("me",undefined,controller.signal);
+        if(!live)return;
+        if(!verified.email || verified.pending || verified.telegram?.id!==signed.telegram?.id)throw Error("reopen");
+        replacePage(takeMiniPath());
+      }catch(e){if(live){setStatus("error");setProblem(telegramProblem(e));}}
+    };
+    void run();
+    return()=>{live=false;controller.abort();};
+  },[attempt,resume]);
+  effect(()=>{
+    if(status!=="pending")return;
+    let live=true, busy=false, failures=0, timer=0, controller:AbortController|undefined;
+    const schedule=()=>{
+      window.clearTimeout(timer);
+      if(live && !document.hidden && navigator.onLine!==false)
+        timer=window.setTimeout(check,Math.min(30000,6000*2**failures));
+    };
+    const check=async()=>{
+      if(!live||busy||document.hidden||navigator.onLine===false)return;
+      window.clearTimeout(timer);busy=true;setPolling(true);
+      controller=new AbortController();
+      try{
+        const u=await telegramApi("me",undefined,controller.signal,8000);
+        if(!live)return;
+        failures=0;setProblem("");
+        if(!u.pending&&u.email&&u.telegram?.id===person?.id){setStatus("ready");replacePage(takeMiniPath());return;}
+        else if((!u.pending&&!u.email)||(u.telegram&&u.telegram.id!==person?.id)){setProblem(telegramError("reopen"));setStatus("error");return;}
+      }catch(e){if(live){failures=Math.min(3,failures+1);setProblem(telegramProblem(e));}}
+      finally{busy=false;if(live){setPolling(false);schedule();}}
+    };
+    const active=()=>{window.clearTimeout(timer);if(!document.hidden && navigator.onLine!==false)void check();};
+    pollNow.current=()=>void check();
+    schedule();
+    document.addEventListener("visibilitychange",active);
+    window.addEventListener("online",active);
+    window.addEventListener("offline",active);
+    return()=>{live=false;window.clearTimeout(timer);controller?.abort();pollNow.current=()=>{};document.removeEventListener("visibilitychange",active);window.removeEventListener("online",active);window.removeEventListener("offline",active);};
+  },[status,person?.id]);
+  const claim=async(e:React.FormEvent)=>{
+    e.preventDefault(); if(busy)return;
+    setBusy(true);setProblem("");
+    try{await telegramApi("telegram/pair",{code});replacePage(takeMiniPath());}
+    catch(e){setProblem(telegramProblem(e));}
+    finally{setBusy(false);}
+  };
+  const bot=botLink(cfg?.username||"");
+  return <main className="mini-gate" dir={direction}>
+    <ConnectionBanner/>
+    <div className="mini-gate-art" aria-hidden="true"/>
+    <section className={"mini-gate-card"+((status==="loading"||status==="ready")?" mini-loading":"")}>
+      <Brand/>
+      <div className="mini-gate-kicker"><TelegramIcon/> TELEGRAM MINI APP</div>
+      {status==="loading"||status==="ready"?<>
+        <h1>{status==="ready"?t("در حال باز کردن آرشیو","Opening your library","جارٍ فتح المكتبة"):t("در حال اتصال امن","Connecting securely","جارٍ الاتصال الآمن")}</h1>
+        <p>{t("ورود با حساب تلگرام","Signing in with Telegram","تسجيل الدخول باستخدام تلغرام")}</p>
+      </>:status==="pending"?<>
+        <div className="mini-status-icon"><AccountIcon name="history"/></div>
+        <h1>{t("در انتظار تأیید مدیر","Awaiting approval","بانتظار الموافقة")}</h1>
+        <p><bdi>{person?.name}</bdi> · {t("درخواست عضویت ثبت شده است. این صفحه بعد از تایید خودکار باز می‌شود.","Request received. This screen updates automatically after approval.","تم استلام الطلب. يتم التحديث تلقائيًا عند الموافقة.")}</p>
+        <button type="button" className="mini-secondary" disabled={polling} onClick={()=>pollNow.current()}>{polling?t("در حال بررسی…","Checking…","جارٍ التحقق…"):t("بررسی وضعیت تأیید","Check approval status","تحقق من الموافقة")}</button>
+        <button type="button" className="mini-secondary" onClick={()=>setPairing(x=>!x)}>{t("قبلاً در سایت حساب دارم","I already have an account","لدي حساب سابق")}</button>
+        {pairing&&<form className="mini-pair-form" onSubmit={claim}>
+          <label>{t("کد اتصال از حساب سایت","Link code from your website account","رمز الربط من حسابك")}</label>
+          <input dir="ltr" value={code} onChange={e=>setCode(e.target.value)} placeholder="XXXX XXXX XXXX XXXX XXXX XXXX" autoComplete="off" maxLength={35} required/>
+          <button className="primary" disabled={busy}>{t("اتصال حساب‌ها","Link accounts","ربط الحسابين")}</button>
+        </form>}
+        <button type="button" className="mini-text-button" onClick={()=>void miniLogout()}>{t("خروج","Sign out","خروج")}</button>
+      </>:<>
+        <div className="mini-status-icon"><TelegramIcon/></div>
+        <h1>{t("ورود به اوکیما","Open Okima","افتح أوكيما")}</h1>
+        {bot&&<a href={bot} className="primary">{t("باز کردن در تلگرام","Open in Telegram","افتح في تلغرام")}</a>}
+        <button className="mini-secondary" onClick={()=>{clearMiniSignedOut();setStatus("loading");repeat(x=>x+1);}}>{miniSignedOut()?t("ورود دوباره","Sign in again","تسجيل الدخول مجددًا"):t("تلاش دوباره","Try again","حاول مجددًا")}</button>
+        {currentTelegram()?.initData&&<button className="mini-secondary" onClick={()=>currentTelegram()?.close?.()}>{t("بستن و باز کردن دوباره اپ","Close and reopen","أغلق التطبيق وأعد فتحه")}</button>}
+        {!currentTelegram()?.initData&&<a className="mini-text-button" href="/" onClick={()=>{try{sessionStorage.removeItem("okima-mini");}catch{}}}>{t("ورود از سایت","Website sign-in","الدخول من الموقع")}</a>}
+      </>}
+      {problem&&<p className="mini-error" role="alert">{problem}</p>}
+      <Language/>
+    </section>
+  </main>;
+}
+function TelegramAccountPanel(){
+  const [config]=useLoad("telegram/config");
+  const [pairCode,setPairCode]=state("");
+  const [notice,setNotice]=state("");
+  const [busy,setBusy]=state(false);
+  const [notify,setNotify]=state(!!me.telegram?.notifications);
+  if(!me.telegramEnabled&&!miniContext())return null;
+  const url=botLink(config?.username||"");
+  const toastStatus=(message:string)=>setNotice(message);
+  const alerts=async()=>{
+    if(busy)return;
+    setBusy(true);setNotice("");
+    try{
+      if(!notify && miniContext()){
+        const tg=currentTelegram();
+        if(tg?.requestWriteAccess&&tg.isVersionAtLeast?.("6.9")){
+          const allowed=await new Promise<boolean>(resolve=>{let done=false;const finish=(v:boolean)=>{if(!done){done=true;clearTimeout(timer);resolve(v);}};const timer=window.setTimeout(()=>finish(false),30000);try{tg.requestWriteAccess(finish);}catch{finish(false);}});
+          if(!allowed){toastStatus(telegramError("open_bot_first"));return;}
+        }
+      }
+      const result=await telegramApi("telegram/notifications",{on:!notify});setNotify(result.on);
+      toastStatus(result.on?t("اعلان‌ها فعال شدند.","Notifications enabled.","تم تفعيل الإشعارات."):t("اعلان‌ها خاموش شدند.","Notifications disabled.","تم إيقاف الإشعارات."));
+    }catch(e){toastStatus(telegramProblem(e));}
+    finally{setBusy(false);}
+  };
+  const makeCode=async()=>{
+    setBusy(true);setNotice("");
+    try{const x=await telegramApi("telegram/pair-code",{});setPairCode(x.code);}
+    catch(e){toastStatus(telegramProblem(e));}
+    finally{setBusy(false);}
+  };
+  return <section className="mini-account-panel" dir={direction}>
+    <div className="mini-account-heading"><TelegramIcon/><div><strong>Telegram</strong><small>{me.telegram?t("حساب متصل","Connected","حساب متصل"):t("اتصال حساب","Connect your account","ربط الحساب")}</small></div></div>
+    {me.telegram?<>
+      <div className="mini-account-user"><bdi>{me.telegram.name}</bdi><small dir="ltr">{me.telegram.username?"@"+me.telegram.username:"ID "+me.telegram.id}</small></div>
+      <button type="button" className="account-option mini-notify" onClick={alerts} disabled={busy} aria-pressed={notify}><AccountIcon name="bell"/><span>{t("اعلان قسمت‌های جدید فهرست من","New episode alerts","إشعارات الحلقات الجديدة")}</span><span className={"mini-toggle"+(notify?" on":"")} aria-hidden="true"/></button>
+    </>:<>
+      <p>{t("حساب سایت را به تلگرام وصل کن تا فهرست و سابقهٔ تماشا مشترک بماند.","Link your website account to keep your watchlist and history in sync.","اربط حساب الموقع للاحتفاظ بالقائمة والسجل.")}</p>
+      <button type="button" className="mini-secondary" onClick={makeCode} disabled={busy}>{t("دریافت کد اتصال","Get link code","الحصول على رمز الربط")}</button>
+      {pairCode&&<div className="mini-code"><bdi dir="ltr">{pairCode.match(/.{1,4}/g)?.join(" ")}</bdi><button type="button" onClick={async()=>{try{await navigator.clipboard.writeText(pairCode);toastStatus(t("کپی شد","Copied","تم النسخ"));}catch{window.prompt("Code",pairCode);}}}>{t("کپی","Copy","نسخ")}</button><small>{t("۱۰ دقیقه معتبر؛ در صفحهٔ انتظار تلگرام وارد کن. کد را با دیگران به اشتراک نگذار.","Expires in 10 minutes. Enter it in the pending Telegram screen; do not share it.","صالح لعشر دقائق. أدخله في شاشة انتظار تلغرام ولا تشاركه.")}</small></div>}
+    </>}
+    {url&&<a className="account-option" href={url} onClick={e=>{if(miniContext()&&currentTelegram()?.openTelegramLink){e.preventDefault();currentTelegram().openTelegramLink("https://t.me/"+config.username);}}}><TelegramIcon/><span>{t("ربات اوکیما","Okima bot","بوت أوكيما")}</span><AccountIcon name="chevron"/></a>}
+    {miniContext()&&<>
+      <button type="button" className="account-option" onClick={()=>{try{const tg=currentTelegram();if(tg?.isVersionAtLeast?.("8.0")&&tg.addToHomeScreen)tg.addToHomeScreen();else toastStatus(t("این قابلیت در نسخهٔ فعلی تلگرام در دسترس نیست.","Not supported in this Telegram version.","غير مدعوم في هذا الإصدار."));}catch{toastStatus(error);}}}><AccountIcon name="home"/><span>{t("افزودن به صفحهٔ اصلی گوشی","Add to home screen","إضافة إلى الشاشة الرئيسية")}</span><AccountIcon name="chevron"/></button>
+      <button type="button" className="account-option" onClick={()=>{try{const tg=currentTelegram();if(tg?.isVersionAtLeast?.("8.0")&&tg.requestFullscreen){if(tg.isFullscreen)tg.exitFullscreen();else tg.requestFullscreen();}else toastStatus(t("حالت تمام‌صفحه در این نسخه موجود نیست.","Fullscreen unavailable in this version.","ملء الشاشة غير متاح في هذا الإصدار."));}catch{toastStatus(error);}}}><AccountIcon name="play"/><span>{t("نمای تمام‌صفحه اپ","App fullscreen","ملء شاشة التطبيق")}</span><AccountIcon name="chevron"/></button>
+    </>}
+    {notice&&<p role="status">{notice}</p>}
+  </section>;
+}
+function TelegramAdmin(){
+  const [status,refresh]=useLoad("admin/telegram");
+  usePageReady(!!status);
+  const [busy,setBusy]=state(false);
+  const [note,setNote]=state("");
+  if(!status||status.failure)return <Loading v={status}/>;
+  const setup=async()=>{
+    if(!confirm("این ربات را به اوکیما اختصاص می‌دهی؟ وب‌هوک فعلی ربات (در صورت وجود) جایگزین می‌شود."))return;
+    setBusy(true);setNote("");
+    try{const x=await telegramApi("admin/telegram/setup",{confirm:true});setNote(x.menu&&x.commands?"اتصال ربات، دکمهٔ منو و فرمان‌ها فعال شد.":"وب‌هوک وصل شد؛ تنظیم منو یا فرمان‌ها را دوباره بررسی کن.");refresh();}
+    catch(e){setNote(telegramProblem(e));}
+    finally{setBusy(false);}
+  };
+  const copy=async(value:string)=>{try{await navigator.clipboard.writeText(value);toast("کپی شد.");}catch{window.prompt("Copy",value);}};
+  return <section className="admin-panel mini-admin">
+    <div className="mini-account-heading"><TelegramIcon/><div><h2>Telegram Mini App</h2><small>اتصال ربات اختصاصی اوکیما</small></div></div>
+    <div className="mini-admin-metrics"><div><strong>{status.enabled?"آماده":"تنظیم نشده"}</strong><small>توکن ربات</small></div><div><strong>{status.webhookActive?"متصل":status.webhookElsewhere?"ربات دیگر":"قطع"}</strong><small>وب‌هوک</small></div><div><strong>{status.accounts}</strong><small>حساب تلگرام</small></div><div><strong>{status.subscribed}</strong><small>اعلان فعال</small></div></div>
+    <p>در Cloudflare در قسمت Secrets، مقادیر <bdi>TELEGRAM_BOT_TOKEN</bdi> و <bdi>TELEGRAM_WEBHOOK_SECRET</bdi> را قرار بده. Secret باید حداقل ۱۶ کاراکتر انگلیسی و عدد باشد.</p>
+    <button className="primary" disabled={busy||!status.enabled||!status.secretConfigured} onClick={setup}>{busy?"در حال اتصال…":"راه‌اندازی / بروزرسانی ربات"}</button>
+    <label>آدرس Main Mini App برای BotFather</label>
+    <div className="mini-code"><bdi>{status.url}</bdi><button onClick={()=>void copy(status.url)}>کپی</button></div>
+    {status.username&&<a className="mini-secondary" href={botLink(status.username)} target="_blank" rel="noreferrer">اجرای @{status.username}</a>}
+    {status.webhookElsewhere&&<p className="mini-error">وب‌هوک فعلی ربات به آدرس دیگری وصل است؛ به‌روزرسانی آن را جایگزین می‌کند.</p>}
+    {note&&<p role="status">{note}</p>}
+    <button type="button" onClick={refresh}>بازخوانی وضعیت</button>
+  </section>;
+}
+
 function App() {
   const [user] = useLoad("me");
-  if (!user || user.failure) return <Loading v={user} />;
-  if (user.pending || !user.email) return <Welcome pending={user.pending} />;
+  usePageReady(!!user?.failure);
+  if (!user || user.failure) return <Loading v={user} kind="boot" />;
+  if (user.pending || !user.email) {
+    if(miniContext())return <MiniGate resume/>;
+    return <Welcome pending={user.pending} />;
+  }
   me = user;
   if (page === "browse") return <Catalog />;
   return (
@@ -3911,6 +4257,7 @@ function App() {
 }
 function AdminPage() {
   const [session] = useLoad("admin/session");
+  usePageReady(!!session && (!!session.failure || !session.admin));
   const [message, set] = state(""),
     [busy, pending] = state(false);
   effect(() => {
@@ -3918,12 +4265,12 @@ function AdminPage() {
     document.documentElement.dir = "rtl";
     document.documentElement.lang = "fa";
     const restore = (e: PageTransitionEvent) => {
-      if (e.persisted) location.reload();
+      if (e.persisted) reloadPage();
     };
     window.addEventListener("pageshow", restore);
     return () => window.removeEventListener("pageshow", restore);
   }, []);
-  if (!session || session.failure) return <Loading v={session} />;
+  if (!session || session.failure) return <Loading v={session} kind="boot" />;
   if (!session.admin)
     return (
       <main className="owner">
@@ -3941,7 +4288,7 @@ function AdminPage() {
                 body: JSON.stringify(Object.fromEntries(new FormData(form))),
               });
               if (response.ok) {
-                location.replace(location.pathname + location.search);
+                replacePage(location.pathname + location.search);
                 return;
               }
               set(
@@ -4003,7 +4350,7 @@ function AdminPage() {
           <button
             onClick={async () => {
               await api("owner/logout", {});
-              location.replace("/admin");
+              replacePage("/admin");
             }}
           >
             خروج مدیر
@@ -4024,7 +4371,13 @@ function AdminPage() {
     </>
   );
 }
+if (miniContext() && page!=="admin") {
+  document.documentElement.classList.add("telegram-mini");
+  void activateMini().catch(()=>{});
+}
+setPageLoaderLanguage(lang);
+installPageLoader();
 createRoot(document.querySelector("#root")!).render(
-  page === "admin" ? <AdminPage /> : <App />,
+  page === "admin" ? <AdminPage /> : page === "telegram" ? <MiniGate /> : <App />,
 );
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
+if ("serviceWorker" in navigator && !miniContext()) navigator.serviceWorker.register("/sw.js");

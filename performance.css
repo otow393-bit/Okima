@@ -1,0 +1,68 @@
+/* Layout-stable loading states and low-cost surfaces shared by web and Mini App. */
+.okima-skeleton{display:grid;gap:14px;min-width:0;width:100%;margin:12px auto;color:#a89faa}
+.sk-block{background:#1b151d;border:1px solid #ffffff08;border-radius:12px;animation:sk-pulse 1.7s ease-in-out infinite alternate}
+@keyframes sk-pulse{from{opacity:.72}to{opacity:1}}
+.sk-boot{display:grid;align-content:center;justify-items:center;min-height:calc(var(--mini-height,100dvh) - 24px);padding:24px;gap:12px;margin:0 auto}
+.sk-boot .logo{font-size:clamp(34px,8vw,48px)}
+.sk-boot p{font-size:13px;text-align:center;color:#b8adb9}
+.sk-hero{height:clamp(300px,34vw,610px);border-radius:20px}
+.sk-video{aspect-ratio:16/9;max-width:1100px;width:100%}
+.sk-line{height:13px;width:95%;max-width:360px;border-radius:6px}
+.sk-line.short{width:63%;max-width:190px}
+.sk-cards{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:clamp(9px,1.3vw,16px);min-width:0}
+.sk-cards>div{display:grid;gap:9px;min-width:0}
+.sk-poster{width:100%;aspect-ratio:2/3}
+.sk-panel{max-width:760px;padding:14px;background:#100d12;border-radius:14px}
+.load-error{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:16px;margin:12px auto;width:100%;max-width:760px;border:1px solid #ff465b38;background:#1f131a;border-radius:15px;color:#f8cfda}
+.load-error button{min-height:44px}
+.art-loading{background:#1a141c}
+.art-ready{background:#141015}
+.connection-banner{position:sticky;top:0;z-index:7;display:flex;justify-content:center;text-align:center;background:#392019;color:#ffddbd;padding:7px 12px;font-size:12px;line-height:1.55;border-bottom:1px solid #d9844545}
+.mini-gate .connection-banner{position:absolute;inset:calc(10px + var(--mini-top,0px)) 10px auto;z-index:2;border-radius:9px}
+.mini-gate-card{backdrop-filter:none;background:linear-gradient(155deg,#21131bf5,#100b12fa);box-shadow:0 12px 40px #0008}
+.telegram-mini .mini-gate{padding-inline:max(12px,var(--mini-left,0px),var(--mini-right,0px));min-height:var(--mini-height,100dvh)}
+.telegram-mini main:not(.mini-gate){min-width:0;width:100%;padding-inline:max(var(--pad),var(--mini-left,0px),var(--mini-right,0px))}
+.ep-pages{display:flex;justify-content:space-between;align-items:center;gap:5px;padding:7px 4px;color:#c8bec9;font-size:12px;direction:ltr}
+.ep-pages button{padding:5px 8px;min-height:42px}
+.ep-pages span{font-variant-numeric:tabular-nums;white-space:nowrap}
+.retry .slow-message{display:block;color:#d4cbd5;font-size:13px}
+@media(min-width:921px) and (max-width:1200px){
+  .telegram-mini .site-head{gap:10px}
+  .telegram-mini .site-head nav{gap:12px;font-size:13px}
+  .telegram-mini .quick{width:clamp(140px,18vw,220px)}
+}
+@media(max-width:920px){
+  .sk-cards{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .sk-cards>div:nth-child(n+5){display:none}
+  .telegram-mini .site-head{padding-inline:max(8px,var(--mini-left,0px),var(--mini-right,0px))}
+  .telegram-mini .site-head nav{padding-inline:max(4px,var(--mini-left,0px),var(--mini-right,0px));overscroll-behavior:contain}
+}
+@media(max-width:560px){
+  .sk-cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sk-cards>div:nth-child(n+4){display:none}
+  .sk-hero{height:clamp(280px,86vw,410px);border-radius:14px}
+  .okima-skeleton{gap:11px}
+}
+@media(max-height:500px) and (orientation:landscape){
+ .mini-gate{align-content:center;min-height:var(--mini-height,100dvh)}
+ .mini-gate-card{margin-block:10px;padding-block:16px;gap:8px}
+ .mini-gate-card .logo{font-size:29px}
+ .mini-gate-card h1{font-size:19px}
+}
+@media(prefers-reduced-motion:reduce){
+  .sk-block,.boot-track:after{animation:none}
+}
+/* A portrait crop of the original artwork, for narrow portrait clients only. */
+@media(max-width:600px) and (orientation:portrait){
+  .mini-gate-art{background-image:linear-gradient(180deg,#0d090e09 0%,#0d090e30 35%,#0d090ee8 72%,#0d090e 100%),url("./crimson-mobile.webp")}
+}
+.ep-pages select{min-width:0;max-width:65%;padding:5px 8px;min-height:42px}
+@media(max-height:650px) and (max-width:600px){
+  .mini-gate-card{gap:9px;padding-block:18px}
+  .mini-gate-card .logo{font-size:30px}
+  .mini-gate-card .mini-status-icon{width:44px;height:44px}
+}
+/* If a request outlives the safe full-screen timeout or login is retried,
+   the fallback also uses the same brand animation, not a generic spinner. */
+.sk-boot .brand-icon,.mini-loading .brand-icon{animation:okima-heartbeat 1.65s ease-in-out infinite;transform-origin:center;filter:drop-shadow(0 0 8px #ff0d3845)}
+@media(prefers-reduced-motion:reduce){.sk-boot .brand-icon,.mini-loading .brand-icon{animation:none}}
