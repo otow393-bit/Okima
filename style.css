@@ -86,14 +86,6 @@ header select {
   margin-inline-start: auto;
   padding: 5px;
 }
-.logo {
-  font: 900 29px Arial;
-  letter-spacing: -1.6px;
-  gap: 4px;
-}
-.logo img {
-  width: 38px;
-}
 main {
   padding: 22px var(--pad) 120px;
   max-width: 1800px;
@@ -320,12 +312,6 @@ video {
     gap: 10px;
     font-size: 13px;
     min-height: 58px;
-  }
-  .logo {
-    font-size: 22px;
-  }
-  .logo img {
-    width: 26px;
   }
   .hero:after {
     background: linear-gradient(transparent, #070608db 50%, #070608);
@@ -1043,25 +1029,21 @@ svg {
   gap: clamp(12px, 1.5vw, 30px);
   z-index: 8;
 }
+/* Okima — kitsune and custom lettering */
 .logo {
-  font: 900 clamp(24px, 2vw, 34px) Arial;
-  letter-spacing: -1.25px;
-  gap: 10px;
-  color: white;
+  font-size: clamp(24px, 2vw, 34px);
+  gap: 0.21em;
+  color: #fff;
+  flex: none;
+  white-space: nowrap;
 }
-.brand-icon {
-  background: #f10c24;
-  border-radius: 50%;
-  width: 1.28em;
-  height: 1.28em;
-  display: grid;
-  place-items: center;
-  color: #090509;
+.logo .brand-icon {
+  width: 1.55em;
+  height: 1.55em;
 }
-.brand-icon svg {
-  width: 66%;
-  height: 66%;
-  margin-left: 6%;
+.logo .wordmark {
+  width: 3.14em;
+  height: 0.804em;
 }
 .site-head nav {
   margin-inline: auto;
@@ -1809,9 +1791,8 @@ main > form.flex [name="q"] {
     padding-inline: clamp(8px, 2.5vw, 13px);
   }
   .site-head .logo {
-    gap: 6px;
-    font-size: 21px;
-    letter-spacing: -1px;
+    font-size: clamp(18px, 5.4vw, 23px);
+    margin-inline-end: 2px;
   }
   .site-head .quick {
     height: 37px;
@@ -1869,15 +1850,6 @@ main > form.flex [name="q"] {
   }
   .account-identity strong {
     font-size: 20px;
-  }
-}
-@media (max-width: 465px) {
-  .site-head .wordmark {
-    display: none;
-  }
-  .site-head .brand-icon {
-    width: 29px;
-    height: 29px;
   }
 }
 @media (max-width: 365px) {
