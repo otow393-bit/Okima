@@ -199,7 +199,8 @@ async function scan(env, db, d) {
     ops = [];
   if (!Array.isArray(page.files)) throw Error("Invalid Drive response");
   if (d.show && !(await db.one("SELECT 1 FROM shows WHERE id=?", d.show))) return;
-  for (let f of page.files) {
+  const uniqueFiles = new Map(page.files.filter(f => f?.id).map(f => [f.id, f]));
+  for (let f of uniqueFiles.values()) {
     let folder = f.mimeType === "application/vnd.google-apps.folder",
       info = parse(f.name, d.dir);
     if (d.show && f.name.endsWith(".okima.json") && +f.size < 8192) {

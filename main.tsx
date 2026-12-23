@@ -75,6 +75,7 @@ async function api(route: string, body?: any, signal?: AbortSignal) {
     throw Error("حجم تصویر باید حداکثر ۱٫۲ مگابایت باشد.");
   if (!r.ok)
     throw Error(
+      typeof r.data?.error === "string" && route === "admin/save" ? r.data.error :
       r.status === 429
         ? t(
             "کمی صبر کن و دوباره امتحان کن.",
@@ -3711,7 +3712,7 @@ function Admin() {
               </button>
             ))}
           </div>
-          {rows.filter((s: Row) => !removed.includes(s.id)).map((s: Row) => (
+          {Array.from(new Map<string, Row>(rows.map((s: Row) => [s.id, s])).values()).filter((s: Row) => !removed.includes(s.id)).map((s: Row) => (
             <div className="admin-show box" key={s.id}>
               <Art src={s.cover} />
               <input

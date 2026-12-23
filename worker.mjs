@@ -782,7 +782,7 @@ async function route(req, env) {
               v.some((x) => typeof x !== "string")),
         )
       )
-        return json({}, 400);
+        return json({error: "ساختار اطلاعات عنوان معتبر نیست."}, 400);
       if (
         typeof meta.title !== "string" ||
         !meta.title.trim() ||
@@ -791,7 +791,8 @@ async function route(req, env) {
           (x) => x && !art(x) && !/^\/api\/image\/[a-f0-9-]+$/.test(x),
         )
       )
-        return json({}, 400);
+        return json({error: "عنوان یا آدرس پوستر و بنر معتبر نیست."}, 400);
+      if (!(await db.one("SELECT id FROM shows WHERE id=?", id))) return json({error: "عنوان پیدا نشد."}, 404);
       await db.run(
         "UPDATE shows SET meta=?,hidden=?,featured=?,updated=? WHERE id=?",
         JSON.stringify(meta),
@@ -879,7 +880,7 @@ export default {
       db.stmt("DELETE FROM audit WHERE stamp<?", now() - 90 * 86400000),
     ]);
     if (env.DRIVE_REFRESH) {
-      if (new Date(evt.scheduledTime).getUTCMinutes() === 0)
+      if (new Date(evt.scheduledTime || now()).getUTCMinutes() % 5 === 0)
         await start(env, db);
       await tick(env, db);
     }
