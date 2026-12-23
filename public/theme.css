@@ -87,3 +87,36 @@ a {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* Okima — Crimson Heartbeat. No external animation assets or fixed wait. */
+.page-loader{
+  position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;
+  width:100%;max-width:100%;overflow:hidden;isolation:isolate;
+  background:radial-gradient(ellipse at 50% 42%,#2b0b16 0%,#100a11 48%,#09070a 86%);
+  color:#f9f6f8;text-align:center;font:14px/1.6 system-ui,sans-serif;
+  padding:max(16px,env(safe-area-inset-top),var(--mini-top,0px)) max(16px,env(safe-area-inset-right),var(--mini-right,0px)) max(16px,env(safe-area-inset-bottom),var(--mini-bottom,0px)) max(16px,env(safe-area-inset-left),var(--mini-left,0px));
+  opacity:1;transition:opacity .16s ease;touch-action:none;
+}
+.page-loader[hidden]{display:none!important}
+.page-loader.loader-leaving{opacity:0;pointer-events:none}
+.loader-center{display:grid;justify-items:center;gap:16px;position:relative;max-width:100%;direction:rtl}
+.loader-emblem{width:clamp(88px,25vw,126px);aspect-ratio:1;position:relative;display:grid;place-items:center;isolation:isolate}
+.loader-fox{width:100%;height:100%;display:block;overflow:visible;transform-origin:center;filter:drop-shadow(0 0 13px #ff0d3845);animation:okima-heartbeat 1.65s ease-in-out infinite}
+.loader-wordmark{width:clamp(105px,27vw,145px);height:auto;display:block;color:#fff;overflow:visible}
+.loader-halo{position:absolute;inset:-15px;border:1px solid #ff173f59;border-radius:50%;z-index:-1;pointer-events:none;animation:okima-wave 1.65s ease-out infinite}
+.loader-halo-outer{inset:-28px;animation-delay:.16s;opacity:.25}
+.loader-label{color:#c4b6c0;font-size:12px}
+.loader-retry{position:absolute;top:calc(100% + 13px);white-space:nowrap;font:12px/1.5 system-ui;color:#ff8b9b;text-decoration:underline;pointer-events:auto;visibility:hidden;animation:boot-reveal 0s 15s forwards}
+@keyframes okima-heartbeat{0%,30%,62%,100%{transform:scale(1)}15%{transform:scale(1.12)}44%{transform:scale(1.065)}}
+@keyframes okima-wave{0%,100%{transform:scale(.93);opacity:.1}15%{opacity:.62}75%{transform:scale(1.26);opacity:0}}
+@keyframes boot-reveal{to{visibility:visible}}
+.boot-track{width:min(190px,65vw);height:3px;border-radius:8px;background:#ffffff13;position:relative;overflow:hidden}
+.boot-track:after{content:"";position:absolute;inset:0 auto 0 0;width:40%;background:#ff173f;border-radius:inherit;animation:boot-progress 1.3s ease-in-out infinite alternate}
+@keyframes boot-progress{from{transform:translateX(-70%)}to{transform:translateX(220%)}}
+@media(max-height:420px){.loader-center{gap:10px}.loader-emblem{width:80px}.loader-wordmark{width:96px}}
+@media(prefers-reduced-motion:reduce){
+  .page-loader{transition:none}
+  .loader-fox,.loader-halo,.boot-track:after{animation:none}
+  .loader-halo{opacity:.25}
+  .boot-track:after{transform:none;width:50%}
+}

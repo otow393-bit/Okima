@@ -1,7 +1,6 @@
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
-  X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; img-src 'self' https://s4.anilist.co https://s3.anilist.co https://cdn.myanimelist.net https://static.tvmaze.com https://image.tmdb.org; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://telegram.org; img-src 'self' https://s4.anilist.co https://s3.anilist.co https://cdn.myanimelist.net https://static.tvmaze.com https://image.tmdb.org; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'self' https://web.telegram.org; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
