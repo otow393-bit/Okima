@@ -79,7 +79,7 @@ function useLoad(url: string) {
       live = false;
     };
   }, [url, n]);
-  return [v, () => refresh(n + 1)];
+  return [v, () => refresh(x => x + 1)];
 }
 function Loading({ v }: any) {
   return v?.failure ? (
@@ -3325,10 +3325,90 @@ function AdminNavigation() {
 }
 function Admin() {
   const [syncing, setSyncing] = state(false);
+  const [syncInfo, setSyncInfo] = state<Row | null>(null);
+  const [syncMessage, setSyncMessage] = state("");
+  const [deleting, setDeleting] = state("");
+  const [removed, setRemoved] = state<string[]>([]);
+  const syncBusy = useRef(false), mounted = useRef(true),
+    pendingBefore = useRef<number | null>(null);
   const [stats, refresh] = useLoad("admin/stats"),
     [selected, pick] = state<string[]>([]),
     [rows, reload] = useLoad("admin/list?" + params);
   const tab = params.get("tab") || "dashboard";
+  // Keep progress visible, even when cron is doing the work.
+  effect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  effect(() => {
+    if (id || syncing) return;
+    let live = true;
+    const poll = async () => {
+      try {
+        const status = await api("admin/sync-status");
+        if (live) setSyncInfo(status);
+      } catch { /* the manual button reports connection errors */ }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 10000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [syncing]);
+  effect(() => {
+    // Refresh once when background processing settles. Do not reload the
+    // entire page after every Drive page or rely on a stale stats snapshot.
+    if (!syncInfo || syncing) return;
+    if (pendingBefore.current && !syncInfo.pending) {
+      refresh(); reload();
+      setSyncMessage(syncInfo.failed ? "برخی پوشه‌ها خطا دارند." : "اسکن فایل‌های درایو تکمیل شد.");
+    }
+    pendingBefore.current = syncInfo.pending;
+  }, [syncInfo?.pending, syncing]);
+  async function runSync() {
+    if (syncBusy.current) return;
+    syncBusy.current = true;
+    setSyncing(true);
+    setSyncMessage("");
+    try {
+      let status = await api("admin/sync", {});
+      while (mounted.current) {
+        setSyncInfo(status);
+        if (!status.pending || (!status.ready && !status.running)) break;
+        // One page per request keeps the Worker within its execution limits.
+        await new Promise(r => setTimeout(r, status.ready ? 1800 : 4000));
+        if (!mounted.current) return;
+        status = status.ready
+          ? await api("admin/sync-step", {})
+          : await api("admin/sync-status");
+      }
+      if (!mounted.current) return;
+      setSyncMessage(status.failed
+        ? "برخی پوشه‌ها خطا دارند. جزئیات را در صف پردازش ببینید."
+        : status.pending
+          ? "ادامهٔ همگام‌سازی در پس‌زمینه انجام می‌شود."
+          : "اسکن فایل‌های درایو تکمیل شد.");
+      refresh(); reload();
+    } catch (e) {
+      if (mounted.current) setSyncMessage("ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید. " + (e instanceof Error ? e.message : ""));
+    } finally {
+      syncBusy.current = false;
+      if (mounted.current) setSyncing(false);
+    }
+  }
+  async function deleteShow(s: Row) {
+    if (deleting || !window.confirm(
+      "اثر «" + (s.title || s.name) + "» و قسمت‌ها و سابقهٔ تماشای آن از اوکیما حذف شوند؟\nفایل‌های اصلی گوگل درایو باقی می‌مانند و همگام‌سازی دوباره این اثر را وارد نمی‌کند."
+    )) return;
+    setDeleting(s.id);
+    try {
+      await api("admin/delete-show", {id: s.id, confirm: true});
+      setRemoved(old => [...old, s.id]);
+      pick(old => old.filter(x => x !== s.id));
+      reload(); refresh();
+      toast("اثر به‌طور کامل از اوکیما حذف شد.");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "حذف انجام نشد؛ دوباره تلاش کنید.");
+    } finally { setDeleting(""); }
+  }
   if (id === "users")
     return (
       <>
@@ -3358,21 +3438,24 @@ function Admin() {
         <button
           className="primary"
           disabled={syncing}
-          onClick={async () => {
-            setSyncing(true);
-            try {
-              await api("admin/sync", {});
-              refresh();
-              reload();
-              toast("درخواست همگام‌سازی ثبت شد.");
-            } finally {
-              setSyncing(false);
-            }
-          }}
+          onClick={runSync}
         >
-          {syncing ? "در حال ثبت درخواست…" : "همگام‌سازی درایو"}
+          {syncing ? "در حال همگام‌سازی…" : "همگام‌سازی درایو"}
         </button>
       </div>
+      {(syncMessage || syncInfo?.total > 0 || syncing) && (
+        <div className="admin-sync-state" role="status">
+          <div className="admin-sync-line">
+            <span className={syncing || syncInfo?.running ? "sync-dot sync-dot-active" : "sync-dot"} />
+            <strong>{syncing ? "همگام‌سازی در حال انجام است" : syncInfo?.failed ? "خطا در همگام‌سازی" : syncInfo?.pending ? "در صف همگام‌سازی" : "وضعیت همگام‌سازی"}</strong>
+          </div>
+          {syncInfo && <div className="admin-sync-counts">
+            <span>باقی‌مانده: {syncInfo.pending}</span><span>آماده: {syncInfo.ready}</span><span>خطای نهایی: {syncInfo.failed}</span>
+          </div>}
+          {syncMessage && <p>{syncMessage}</p>}
+          {syncInfo?.lastError && <small dir="auto">{syncInfo.lastError}</small>}
+        </div>
+      )}
       <div className="admin-metrics">
         {Object.entries({
           shows: "عنوان",
@@ -3412,8 +3495,14 @@ function Admin() {
               {j.error && (
                 <button
                   onClick={async () => {
-                    await api("admin/retry", { id: j.id });
-                    refresh();
+                    try {
+                      const status = await api("admin/retry", { id: j.id });
+                      setSyncInfo(status);
+                      refresh(); reload();
+                      toast("تلاش دوباره انجام شد.");
+                    } catch (e) {
+                      toast(e instanceof Error ? e.message : "تلاش دوباره ناموفق بود.");
+                    }
                   }}
                 >
                   تلاش دوباره
@@ -3475,7 +3564,7 @@ function Admin() {
               </button>
             ))}
           </div>
-          {rows.map((s: Row) => (
+          {rows.filter((s: Row) => !removed.includes(s.id)).map((s: Row) => (
             <div className="admin-show box" key={s.id}>
               <Art src={s.cover} />
               <input
@@ -3490,10 +3579,21 @@ function Admin() {
                   )
                 }
               />
-              <a href={"/admin/" + s.id}>
-                <bdi>{s.title}</bdi> · {s.hidden ? "پیش‌نویس" : "منتشرشده"}　←
-                ویرایش
-              </a>
+              <div className="admin-show-main">
+                <bdi className="admin-show-title">{s.title || s.name}</bdi>
+                <small>{s.hidden ? "پیش‌نویس" : "منتشرشده"}</small>
+                <div className="admin-show-actions">
+                  <a href={"/admin/" + s.id}>ویرایش</a>
+                  {me.role === "owner" && (
+                    <button type="button" className="admin-delete-show"
+                      aria-label={"حذف کامل " + (s.title || s.name)}
+                      disabled={!!deleting}
+                      onClick={() => deleteShow(s)}>
+                      {deleting === s.id ? "در حال حذف…" : "حذف کامل"}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           ))}
           <div className="flex">

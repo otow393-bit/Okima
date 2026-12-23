@@ -409,7 +409,7 @@ async function route(req, env) {
     );
   if (p === "/api/favorite" && post) {
     if (b.on)
-      await db.run("INSERT OR IGNORE INTO fav VALUES(?,?,?)", uid, id, now());
+      await db.run("INSERT OR IGNORE INTO fav SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)", uid, id, now(), id);
     else await db.run("DELETE FROM fav WHERE uid=? AND show=?", uid, id);
     return ok();
   }
@@ -594,28 +594,33 @@ async function route(req, env) {
       )
         return json({}, 400);
       await db.run(
-        "INSERT OR REPLACE INTO history VALUES(?,?,?,?,?)",
+        "INSERT OR REPLACE INTO history SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM media WHERE id=?)",
         uid,
         id,
         b.pos,
         b.duration,
         now(),
+        id,
       );
       return ok();
     }
     const t = uuid();
     await db.run(
-      "INSERT INTO tickets VALUES(?,?,?,?)",
+      "INSERT INTO tickets SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM media WHERE id=?)",
       t,
       key,
       id,
       now() + 14400000,
+      id,
     );
     return json({ url: "/api/play/" + t + "/main" });
   }
   if (management) {
+    if (p === "/api/admin/sync-status" && !post)
+      return json(await scanStatus(env, db));
     if (p === "/api/admin/stats")
       return json({
+        sync: await scanStatus(env, db),
         stats: await db.one(
           "SELECT count(*) files,COALESCE(sum(size),0) bytes,(SELECT count(*) FROM shows) shows,(SELECT count(*) FROM members) users,(SELECT count(*) FROM history) plays,(SELECT count(*) FROM jobs) pending FROM media WHERE active=1",
         ),
@@ -644,7 +649,7 @@ async function route(req, env) {
       }
     }
     if (!post) return json({}, 404);
-    await log();
+    if (p !== "/api/admin/sync-step") await log();
     if (p === "/api/admin/user" && (!owner || id === env.ADMIN_SUB))
       return json({}, 403);
     if (p === "/api/admin/user" && owner && id !== env.ADMIN_SUB) {
@@ -659,15 +664,25 @@ async function route(req, env) {
       ]);
       return ok();
     }
-    if (p === "/api/admin/sync") {
-      await start(env, db);
-      await tick(env, db);
+    if (p === "/api/admin/delete-show") {
+      if (!owner) return json({}, 403);
+      if (!id || id.length > 150 || b.confirm !== true) return json({}, 400);
+      if (!(await removeShow(db, id))) return json({}, 404);
       return ok();
     }
+    if (p === "/api/admin/sync") {
+      await start(env, db, true);
+      return json({ok: true, ...(await scanStatus(env, db))});
+    }
+    if (p === "/api/admin/sync-step") {
+      await tick(env, db, true);
+      return json(await scanStatus(env, db));
+    }
     if (p === "/api/admin/retry") {
-      await db.run("UPDATE jobs SET due=0,tries=0,error='' WHERE id=?", id);
-      await tick(env, db);
-      return ok();
+      // Only reset failed jobs; do not steal a job another invocation is running.
+      const reset = await db.run("UPDATE jobs SET due=0,tries=0,error='' WHERE id=? AND error<>''", id);
+      if (reset.meta.changes) await tick(env, db, false, id);
+      return json({ok:true, ...(await scanStatus(env, db))});
     }
     if (
       p === "/api/admin/bulk" &&
@@ -748,21 +763,23 @@ async function route(req, env) {
         id,
       );
       await db.run(
-        "INSERT OR REPLACE INTO media_config VALUES(?,?)",
+        "INSERT OR REPLACE INTO media_config SELECT ?,? WHERE EXISTS(SELECT 1 FROM media WHERE id=?)",
         id,
         String(b.descr || "").slice(0, 2000),
+        id,
       );
       return ok();
     }
     if (p === "/api/admin/marks") {
       await db.run(
-        "INSERT OR REPLACE INTO marks VALUES(?,?,?,?,?,?)",
+        "INSERT OR REPLACE INTO marks SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",
         id,
         b.season,
         b.ep,
         +b.start || 0,
         +b.stop || 0,
         +b.ending || 0,
+        id,
       );
       return ok();
     }
@@ -778,7 +795,7 @@ async function route(req, env) {
   }
   return json({}, 404);
 }
-import { database, start, tick, uuid, norm, now, enqueue } from "./sync.mjs";
+import { database, start, tick, uuid, norm, now, enqueue, removeShow, scanStatus } from "./sync.mjs";
 import { stream } from "./stream.mjs";
 export default {
   async fetch(req, env) {

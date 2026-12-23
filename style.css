@@ -3584,3 +3584,20 @@ html[dir="ltr"] .genre-grid a {
 .search-line .filter-toggle:hover {
   color: white;
 }
+
+/* Admin: explicit destructive action and a live, mobile-friendly sync state */
+.admin-show-main{display:grid;gap:7px;min-width:0;text-align:start}
+.admin-show-title{font-weight:650;overflow-wrap:anywhere}
+.admin-show-main small{font-size:12px;color:#b8aeb9}
+.admin-show-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.admin-show-actions a,.admin-show-actions button{font-size:12px;border:1px solid #ffffff24;border-radius:9px;min-height:36px;padding:7px 11px;display:inline-flex;align-items:center;justify-content:center}
+.admin-show-actions .admin-delete-show{color:#ff8291;background:#390e19;border-color:#a92a3e}
+.admin-show-actions .admin-delete-show:disabled{opacity:.55;cursor:wait}
+.admin-sync-state{border:1px solid #ffffff18;background:#151016;padding:14px;border-radius:13px;display:grid;gap:9px;overflow-wrap:anywhere}
+.admin-sync-line,.admin-sync-counts{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.admin-sync-counts{color:#bfb5c0;font-size:12px}
+.admin-sync-state p{margin:0;font-size:13px}
+.admin-sync-state small{color:#ff8291;font-size:12px}
+.sync-dot{width:8px;height:8px;border-radius:50%;background:#a99ca9;flex:none}
+.sync-dot-active{background:#fa3652;box-shadow:0 0 0 4px #fa365222}
+@media(max-width:480px){.admin-show{gap:9px}.admin-show-actions{gap:6px}.admin-show-actions a,.admin-show-actions button{min-height:40px;padding:7px 10px}}
