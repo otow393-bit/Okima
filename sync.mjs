@@ -72,7 +72,7 @@ export function parse(name, dir = "") {
   };
 }
 let cached;
-export async function drive(env, path, headers = {}, retry = true) {
+export async function drive(env, path, headers = {}, retry = true, method = "GET", body) {
   if (!cached || cached.end < now() || cached.key !== env.DRIVE_REFRESH) {
     const r = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
@@ -92,13 +92,15 @@ export async function drive(env, path, headers = {}, retry = true) {
     };
   }
   const res = await fetch("https://www.googleapis.com/drive/v3/files" + path, {
-    headers: { ...headers, Authorization: "Bearer " + cached.token },
+    method,
+    ...(body === undefined ? {} : {body: JSON.stringify(body)}),
+    headers: { ...headers, ...(body === undefined ? {} : {"Content-Type":"application/json"}), Authorization: "Bearer " + cached.token },
   });
   if (res.status === 401) {
     cached = null;
     if (retry) {
       await res.body?.cancel();
-      return drive(env, path, headers, false);
+      return drive(env, path, headers, false, method, body);
     }
   }
   return res;

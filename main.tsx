@@ -1,3 +1,4 @@
+import DriveManager from "./drive-manager";
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type Hls from "hls.js";
@@ -3588,6 +3589,7 @@ function Admin() {
           </div>
         ))}
       </div>
+      {tab === "drive" && me.role === "owner" && <DriveManager/>}
       {(tab === "dashboard" || tab === "drive") && (
         <details className="admin-panel" open>
           <summary>صف پردازش و خطاها</summary>
