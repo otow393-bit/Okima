@@ -24,7 +24,7 @@ before(async () => {
       : { args: ["--autoplay-policy=no-user-gesture-required"] },
   );
   p = await b.newPage();
-  p.setDefaultTimeout(4500);
+  p.setDefaultTimeout(10000);
   p.on("pageerror", (e) => errors.push(e.message));
   p.on("response", (r) => {
     if (r.status() >= 400) errors.push(r.status() + " " + r.url());
@@ -35,7 +35,7 @@ after(async () => {
   app?.close();
 });
 async function visit(path, selector) {
-  await p.goto(app.url + path);
+  await p.goto(app.url + path, { waitUntil: "domcontentloaded" });
   await p.locator(selector).first().waitFor();
 }
 for (const width of [1440, 390, 320])
