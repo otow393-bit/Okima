@@ -1,4 +1,4 @@
-import DriveManager from "./drive-manager";
+import DriveManager from "./drive-manager.tsx";
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type Hls from "hls.js";
