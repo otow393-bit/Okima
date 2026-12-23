@@ -6,7 +6,8 @@
     "test": "npm run build && node --test tests/*.test.mjs",
     "build": "tsc --noEmit && vite build",
     "demo": "node tests/demo.mjs",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "prebuild": "node tools/vendor-shaka.mjs"
   },
   "keywords": [],
   "author": "",

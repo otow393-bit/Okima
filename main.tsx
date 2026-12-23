@@ -1,6 +1,7 @@
 import React, { useState as state, useEffect as effect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import type Hls from "hls.js";
+import { loadShaka } from "./shaka-loader";
 import "./style.css";
 type Row = Record<string, any>;
 const path = location.pathname.split("/"),
@@ -873,7 +874,10 @@ function decodeSubtitle(buffer: ArrayBuffer, encoding = "auto"): string {
   return new TextDecoder("windows-1256").decode(b);
 }
 function Watch({ s, m, list }: any) {
-  const ref = useRef<HTMLVideoElement>(null),
+  const shakaRef = useRef<any>(null),
+    [embedded, setEmbedded] = state<any[]>([]),
+    [embeddedId, setEmbeddedId] = state(-1),
+    ref = useRef<HTMLVideoElement>(null),
     [failed, fail] = state(false),
     [attempt, retry] = state(0),
     [engine, engineSet] = state<Hls | null>(null),
@@ -990,6 +994,8 @@ function Watch({ s, m, list }: any) {
       );
       return;
     }
+    shakaRef.current?.setTextTrackVisibility(false);
+    setEmbeddedId(-1);
     subFile.current = file;
     setCues(valid);
     enable(true);
@@ -1018,6 +1024,7 @@ function Watch({ s, m, list }: any) {
   effect(() => {
     let live = true,
       h: Hls | undefined,
+      sh: any,
       last = 0,
       fallback = false;
     const v = ref.current!;
@@ -1059,6 +1066,42 @@ function Watch({ s, m, list }: any) {
     async function init() {
       const { url } = await api("ticket", { id: m.id });
       if (!live) return;
+      if (/\.mkv$/i.test(m.name)) {
+        try {
+          const lib = await loadShaka();
+          if (!live) return;
+          lib.polyfill.installAll();
+          if (!lib.Player.isBrowserSupported()) throw Error("Unsupported browser");
+          sh = new lib.Player();
+          shakaRef.current = sh;
+          await sh.attach(v);
+          if (!live) return;
+          await sh.load(new URL(url, location.origin).href, undefined, "video/x-matroska");
+          if (!live) return;
+          fail(false);
+          const variants = sh.getVariantTracks();
+          const audioVariants = variants.filter((x: any, i: number) => variants.findIndex((y: any) => (y.audioId ?? y.language) === (x.audioId ?? x.language)) === i);
+          const adapter = { levels: [], currentLevel: -1,
+            get audioTrack() { return audioVariants.findIndex((x: any) => sh.getVariantTracks().some((y: any) => y.active && (y.audioId ?? y.language) === (x.audioId ?? x.language))); },
+            set audioTrack(i: number) { if (audioVariants[i]) sh.selectVariantTrack(audioVariants[i], true); }
+          };
+          engineSet(adapter as any);
+          setTracks(audioVariants.map((x: any) => x.label || x.language || sourceLabel));
+          const preferred = audioVariants.findIndex((x: any) => x.language === me.profile.audio);
+          if (preferred >= 0) adapter.audioTrack = preferred;
+          setAudio(adapter.audioTrack);
+          setEmbedded(sh.getTextTracks());
+          sh.addEventListener("error", (e: any) => { if (live && e.detail?.severity === 2) fail(true); });
+          return;
+        } catch (e) {
+          console.warn("Okima MKV playback:", e);
+          if (sh) { await sh.destroy().catch(() => {}); sh = undefined; }
+          if (!live) return;
+          shakaRef.current = null;
+          v.src = url;
+          return;
+        }
+      }
       const Player = m.name.toLowerCase().endsWith(".m3u8")
         ? (await import("hls.js")).default
         : null;
@@ -1112,6 +1155,8 @@ function Watch({ s, m, list }: any) {
       window.removeEventListener("pagehide", persist);
       persist();
       h?.destroy();
+      if (sh) void sh.destroy().catch(() => {});
+      shakaRef.current = null;
       v.onpause = null;
       v.ontimeupdate = null;
       v.onended = null;
@@ -1294,7 +1339,7 @@ function Watch({ s, m, list }: any) {
   const quality =
     level >= 0 && engine?.levels[level]
       ? engine.levels[level].height + "p"
-      : engine
+      : engine?.levels.length
         ? autoLabel
         : versionLabel(m, ep.indexOf(m), ep.length);
   const languages = tracks.length ? tracks : nativeTracks;
@@ -1368,7 +1413,7 @@ function Watch({ s, m, list }: any) {
           )}
           {menu === "quality" && (
             <>
-              {engine &&
+              {!!engine?.levels.length &&
                 [-1, ...engine.levels.map((_, i) => i)].map((i) => (
                   <button
                     key={i}
@@ -1382,7 +1427,7 @@ function Watch({ s, m, list }: any) {
                     {i < 0 ? autoLabel : engine.levels[i].height + "p"}
                   </button>
                 ))}
-              {(!engine || ep.length > 1) &&
+              {(!engine?.levels.length || ep.length > 1) &&
                 ep.map((x: Row, i: number) => (
                   <a
                     key={x.id}
@@ -1435,6 +1480,15 @@ function Watch({ s, m, list }: any) {
             ))}
           {menu === "sub" && (
             <div className="sub-tools">
+              {embedded.map((track: any) => (
+                <button key={track.id} aria-pressed={embeddedId === track.id} onClick={() => {
+                  const player = shakaRef.current;
+                  if (!player) return;
+                  setCues([]); setSubName(""); subFile.current = null;
+                  if (embeddedId === track.id) { player.setTextTrackVisibility(false); setEmbeddedId(-1); }
+                  else { player.selectTextTrack(track); player.setTextTrackVisibility(true); setEmbeddedId(track.id); }
+                }}>{track.label || track.language || subLabel} · MKV</button>
+              ))}
               {subs.map((x: Row, i: number) => (
                 <button
                   key={x.id}
@@ -1797,6 +1851,7 @@ function Watch({ s, m, list }: any) {
               wait(true);
               engineSet(null);
               setTracks([]);
+              setEmbedded([]); setEmbeddedId(-1);
               setLevel(-1);
               retry((n) => n + 1);
             }}
