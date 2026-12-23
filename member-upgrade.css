@@ -49,12 +49,23 @@
 .vh-empty{margin:0;padding:20px;background:#ffffff05;border:1px dashed #ffffff25;border-radius:12px;text-align:center;font-size:13px}
 .vh-pagination{display:flex;justify-content:space-between;align-items:center;gap:9px}
 .vh-pagination button{min-height:42px;min-width:75px}
-.ok-site-footer{max-width:1800px;margin:0 auto;border-top:1px solid #ffffff15;padding:22px var(--pad,18px) 28px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:#b6aeb9;background:linear-gradient(0deg,#09070b,#110c11);text-align:start}
-.ok-footer-brand{display:flex;gap:9px;align-items:center;color:#fff;letter-spacing:.18em;font-size:15px}
-.ok-footer-mark{display:block;width:5px;height:26px;background:#f52342;border-radius:4px;box-shadow:0 0 14px #ff344960}
-.ok-site-footer>div:last-child{display:grid;gap:3px}
-.ok-site-footer small{font-size:11px;color:#ada4b1}
-@media(max-width:920px){.ok-site-footer{padding-bottom:calc(91px + env(safe-area-inset-bottom,0px));gap:9px}.ok-support{padding:14px}.vh-item{gap:9px}.vh-heading p{font-size:11px}}
+/* Full-width footer, pushed to the bottom on short pages (not fixed). */
+#root{min-height:100vh;min-height:100dvh}
+#root>.ok-site-footer{box-sizing:border-box;width:100%;min-width:0;max-width:none;align-self:stretch;flex:0 0 auto;margin:auto 0 0;border-top:1px solid #ffffff1b;padding:24px max(var(--pad,18px),calc((100% - 1800px)/2 + var(--pad,18px)));display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;font-size:13px;line-height:1.75;color:#d9d2dc;background:linear-gradient(180deg,#131015,#0b090d);text-align:start}
+.ok-footer-brand{display:flex;gap:11px;align-items:center;color:#fff;letter-spacing:.18em;font-size:clamp(16px,1.3vw,21px);line-height:1.2;flex:none}
+.ok-footer-mark{display:block;width:4px;height:29px;background:#f52342;border-radius:4px;box-shadow:0 0 14px #ff344960}
+.ok-site-footer>div:last-child{display:grid;gap:4px;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.ok-site-footer>div:last-child>span{font-weight:600}
+.ok-site-footer small{font-size:12px;color:#b8afbf;line-height:1.65}
+@media(max-width:920px){
+  #root>.site-head~.ok-site-footer{padding-bottom:calc(83px + max(env(safe-area-inset-bottom,0px),var(--mini-bottom,0px)))}
+  .ok-support{padding:14px}.vh-item{gap:9px}.vh-heading p{font-size:11px}
+}
+@media(max-width:600px){
+  #root>.ok-site-footer{flex-direction:column;justify-content:center;text-align:center;gap:10px;padding-top:22px}
+  .ok-site-footer>div:last-child{justify-items:center}
+  .ok-site-footer small{max-width:38ch}
+}
 @media(min-width:850px){.viewing-history:not(.history-profile) .vh-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* Personal profile cover: a private banner layered behind the existing identity. */
