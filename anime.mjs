@@ -48,6 +48,7 @@ const genres = {
 export async function search(search) {
   const r = await fetch("https://graphql.anilist.co", {
     method: "POST",
+    signal: AbortSignal.timeout(15000),
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ query, variables: { search } }),
   });

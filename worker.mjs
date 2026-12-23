@@ -1,5 +1,6 @@
 import { ownerAction, isOwner } from "./admin-auth.mjs";
-import { art, search } from "./anime.mjs";
+import { art } from "./anime.mjs";
+import { enrich } from "./metadata.mjs";
 const cookie = (name, value, age) =>
   "__Host-" +
   name +
@@ -534,47 +535,13 @@ async function route(req, env) {
         ),
       );
     if (p === "/api/admin/search" && q.q) {
-      if (q.source === "tmdb" && env.TMDB_TOKEN) {
-        const r = await requestJSON(
-          "https://api.themoviedb.org/3/search/multi?language=fa-IR&query=" +
-            encodeURIComponent(q.q),
-          { headers: { Authorization: "Bearer " + env.TMDB_TOKEN } },
-        );
-        return json(
-          r.results
-            .filter((x) => ["tv", "movie"].includes(x.media_type))
-            .slice(0, 6)
-            .map((x) => ({
-              title: x.title || x.name,
-              desc: x.overview,
-              year: Number(
-                (x.first_air_date || x.release_date || "").slice(0, 4),
-              ),
-              score: Math.round(x.vote_average * 10),
-              movie: x.media_type === "movie",
-            })),
-        );
+      try {
+        const hit = await enrich(env, String(q.q).slice(0, 125), {});
+        return json([hit]);
+      } catch (e) {
+        console.warn("Metadata lookup:", String(e));
+        return json([]);
       }
-      if (q.source === "tmdb") return json({}, 503);
-      if (q.source === "mal") {
-        const res = await requestJSON(
-          "https://api.jikan.moe/v4/anime?sfw=true&limit=6&q=" +
-            encodeURIComponent(q.q),
-        );
-        return json(
-          res.data.map((x) => ({
-            title: x.title,
-            desc: x.synopsis,
-            score: x.score * 10,
-            year: x.year,
-            count: x.episodes,
-            genres: x.genres.map((g) => g.name),
-            movie: x.type === "Movie",
-            aliases: x.title_synonyms,
-          })),
-        );
-      }
-      return json(await search(q.q.slice(0, 125)));
     }
     if (!post) return json({}, 404);
     await log();

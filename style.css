@@ -296,7 +296,7 @@ video {
     background-position: 100%;
   }
 }
-aside:not(:empty) {
+#notice:not(:empty) {
   position: fixed;
   bottom: 90px;
   left: 5%;
@@ -405,3 +405,5 @@ main {
 @media(max-width:700px){.home-page{gap:20px}.home-page .home-feature{grid-template-columns:minmax(0,1fr);border-radius:12px}.home-art{grid-column:1;grid-row:1;min-height:0;aspect-ratio:16/9}.home-art:after,[dir=ltr] .home-art:after{transform:none;background:linear-gradient(transparent 55%,#181a20)}.home-page .home-copy{grid-column:1;grid-row:2;padding:12px 14px 16px;gap:8px}.home-page .home-copy h1{font-size:clamp(20px,5.5vw,27px);-webkit-line-clamp:3}.home-page .home-copy p{font-size:12px}.home-watch{width:100%;font-size:14px}.home-shelf h2{font-size:17px;margin-bottom:10px}.home-shelf .rail .card{width:calc((100% - 24px)/2.7);min-width:100px}.home-shelf .card strong{font-size:12px}.home-resume-grid{grid-template-columns:1fr}.home-resume{max-width:100%}.home-page .dots{align-self:center}.home-page .home-kicker{font-size:11px}}
 
 .ok-cues{font-family:Tahoma,Arial,sans-serif;unicode-bidi:plaintext}.ok-cues>div{unicode-bidi:plaintext}.ok-setting select{max-width:100%;min-width:0}
+
+.admin-sidebar{inset:auto;top:90px;min-width:0;max-width:100%;z-index:1}.admin-workspace{min-width:0}.admin-workspace h2{overflow-wrap:anywhere}@media(max-width:760px){.admin-sidebar{position:static;inset:auto;width:100%;box-sizing:border-box;overflow-x:auto}.admin-shell{min-width:0}}

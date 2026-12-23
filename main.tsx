@@ -886,27 +886,23 @@ function Editor() {
         className="flex"
         onSubmit={async (e) => {
           e.preventDefault();
-          results(
-            await api(
-              "admin/search?" +
-                new URLSearchParams(new FormData(e.currentTarget) as any),
-            ),
-          );
+          const query = new URLSearchParams(new FormData(e.currentTarget) as any);
+          try {
+            const found = await api("admin/search?" + query);
+            results(found);
+            if (!found.length) toast("نتیجه قطعی پیدا نشد؛ نام دقیق اثر را بررسی کن.");
+          } catch { toast("جست‌وجو ناموفق بود؛ اطلاعات قبلی حفظ شد."); }
         }}
       >
         <input name="q" defaultValue={s.name} required />
-        <select name="source">
-          <option>AniList</option>
-          <option value="tmdb">TMDB</option>
-          <option value="mal">MAL via Jikan</option>
-        </select>
+        <input type="hidden" name="source" value="auto" />
         <button>جست‌وجوی اطلاعات</button>
       </form>
       {hits.map((x, i) => (
         <button
           key={i}
           onClick={() => {
-            set({ ...ed, ...x });
+            set(old => ({ ...old, ...Object.fromEntries(Object.entries(x).filter(([,value]) => value != null && value !== "" && (!Array.isArray(value) || value.length > 0))) }));
             results([]);
           }}
         >
