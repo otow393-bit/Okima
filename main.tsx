@@ -224,7 +224,7 @@ function ViewingHistory({ profile=false }:{profile?:boolean}){
   const more=Array.isArray(rows)&&rows.length>pageSize;
   const modes=[
     ["all",t("همه","All","الكل")],
-    ["progress",t("در حال تماشا","In progress","قيد المشاهدة")],
+    ["progress",profile?t("ادامهٔ تماشا","Continue watching","متابعة المشاهدة"):t("در حال تماشا","In progress","قيد المشاهدة")],
     ["completed",t("دیده‌شده","Watched","تمت المشاهدة")],
   ];
   return <section className={"viewing-history"+(profile?" history-profile":"")}>
@@ -249,48 +249,6 @@ function ViewingHistory({ profile=false }:{profile?:boolean}){
     </div>:<p className="vh-empty">{t("هنوز موردی در این بخش ثبت نشده است.","Nothing here yet.","لا يوجد سجل في هذا القسم.")}</p>}
     {(index>0||more)&&<div className="vh-pagination"><button type="button" disabled={!rows||index===0} onClick={()=>setIndex(i=>i-1)}>{t("قبلی","Previous","السابق")}</button><small>{t("صفحه","Page","صفحة")} {index+1}</small><button type="button" disabled={!more} onClick={()=>setIndex(i=>i+1)}>{t("بعدی","Next","التالي")}</button></div>}
   </section>;
-}
-function HomeResume({ catalog }: { catalog: Row[] }) {
-  const [rows] = useLoad("history?view=progress&limit=12");
-  const list = Array.isArray(rows)
-    ? rows.filter((x: Row) => x.duration > 0 && x.pos / x.duration < 0.96)
-    : [];
-  const shows=React.useMemo(()=>new Map(catalog.map(x=>[x.id,x])),[catalog]);
-  if (!list.length) return null;
-  return (
-    <section className="home-shelf">
-      <h2>{t("ادامهٔ تماشا", "Continue watching", "متابعة المشاهدة")}</h2>
-      <div className="home-resume-grid">
-        {list.map((x: Row, i: number) => {
-          const show = shows.get(x.show);
-          return (
-            <a
-              className="home-resume"
-              key={i}
-              href={"/watch/" + x.show + "/" + x.media}
-            >
-              <div className="home-resume-art">
-                <Art hero src={show?.banner || x.cover || show?.cover} />
-                <span>
-                  <PlayerIcon name="play" />
-                </span>
-              </div>
-              <div className="home-resume-copy">
-                <strong dir="auto">
-                  {x.title || (show ? title(show) : "")}
-                </strong>
-                <small>
-                  {t("فصل", "Season", "الموسم")} {x.season} ·{" "}
-                  {t("قسمت", "Episode", "الحلقة")} {x.ep}
-                </small>
-                <progress max={x.duration} value={x.pos} />
-              </div>
-            </a>
-          );
-        })}
-      </div>
-    </section>
-  );
 }
 function ExploreIcon({ name }: { name: string }) {
   const paths: Record<string, string> = {
@@ -493,7 +451,6 @@ function Home() {
           )}
         </div>
       </section>
-      <HomeResume catalog={rows} />
       <Shelf label={t("تازه‌ها", "Latest", "الأحدث")} list={recent} />
       <GenreShelf />
       <Shelf
@@ -2643,6 +2600,7 @@ function AccountIcon({ name }: { name: string }) {
     bookmark: "M6 3h12v18l-6-4-6 4Z",
     history: "M3 11a9 9 0 1 1 3 7M3 4v7h7M12 7v5l4 2",
     edit: "M4 20l5-1L20 8l-5-5L4 14ZM13 5l5 5",
+    image: "M3 5h18v14H3zM7 14l3-3 4 5 3-3 4 4M8 9h.01",
     play: "M8 5l12 7-12 7Z",
     globe:
       "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20",
@@ -2783,9 +2741,75 @@ function AvatarEditor() {
     </div>
   );
 }
+function ProfileCoverEditor({hasCover,onSaved,onCancel}:{hasCover:boolean;onSaved:(value:boolean)=>void;onCancel:()=>void}){
+  const [source,setSource]=state<ImageBitmap|null>(null),[zoom,setZoom]=state(1),[x,setX]=state(0),[y,setY]=state(0),
+    [loading,setLoading]=state(false),[busy,setBusy]=state(false),[note,setNote]=state("");
+  const canvas=useRef<HTMLCanvasElement>(null), alive=useRef(true);
+  effect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  effect(()=>()=>source?.close(),[source]);
+  const draw=()=>{
+    if(!source||!canvas.current)return false;
+    const c=canvas.current.getContext("2d");if(!c)return false;
+    const width=1200,height=500,scale=Math.max(width/source.width,height/source.height)*zoom,
+      w=source.width*scale,h=source.height*scale;
+    c.fillStyle="#151017";c.fillRect(0,0,width,height);
+    c.drawImage(source,(width-w)*(x+1)/2,(height-h)*(y+1)/2,w,h);
+    return true;
+  };
+  effect(()=>{draw();},[source,zoom,x,y]);
+  const choose=async(file:File)=>{
+    setNote("");
+    if(file.size>20000000){setNote(t("حداکثر حجم تصویر ورودی ۲۰ مگابایت است.","Maximum source image is 20 MB.","حجم الصورة الأقصى ٢٠ ميغابايت."));return;}
+    setLoading(true);
+    try{
+      const image=await createImageBitmap(file);
+      if(!alive.current){image.close();return;}
+      if(image.width*image.height>60000000){image.close();throw Error("large");}
+      setSource(image);setZoom(1);setX(0);setY(0);
+    }catch{if(alive.current)setNote(t("تصویر باز نشد. یک فایل JPG، PNG یا WebP انتخاب کن.","Image could not be opened. Try JPG, PNG or WebP.","تعذر فتح الصورة. اختر JPG أو PNG أو WebP."));}
+    finally{if(alive.current)setLoading(false);}
+  };
+  async function save(remove=false){
+    if(busy||loading||(!remove&&!source))return;
+    setBusy(true);setNote("");
+    try{
+      let body:Blob|string=JSON.stringify({remove:true});
+      if(!remove){
+        if(!draw()||!canvas.current)throw Error("canvas");
+        let blob:Blob|null=null;
+        for(const quality of [.88,.76,.64,.50,.36]){
+          blob=await new Promise<Blob|null>(resolve=>canvas.current!.toBlob(resolve,"image/jpeg",quality));
+          if(blob&&blob.type==="image/jpeg"&&blob.size<=500000)break;
+          blob=null;
+        }
+        if(!blob)throw Error("size");
+        body=blob;
+      }
+      const r=await fetch("/api/profile-cover",{
+        method:"POST",headers:{"Content-Type":remove?"application/json":"image/jpeg"},body,
+      });
+      if(!r.ok)throw Error(String(r.status));
+      onSaved(!remove);
+    }catch{if(alive.current)setNote(t("تغییر کاور ذخیره نشد. دوباره تلاش کن.","The cover could not be saved. Try again.","تعذر حفظ الغلاف. حاول مجددًا."));}
+    finally{if(alive.current)setBusy(false);}
+  }
+  return <section className="account-settings profile-cover-editor" id="profile-cover-editor">
+    <div className="cover-editor-heading"><div><h2>{t("کاور پروفایل","Profile cover","غلاف الحساب")}</h2><p>{t("تصویر دلخواهت را انتخاب کن و کادر آن را تنظیم کن.","Choose your image and adjust the crop.","اختر صورتك واضبط إطارها.")}</p></div><button type="button" disabled={busy} onClick={onCancel} aria-label={t("بستن ویرایش","Close editor","إغلاق")} >×</button></div>
+    <label className="cover-file"><AccountIcon name="image"/><span>{loading?t("در حال آماده‌سازی…","Preparing…","جارٍ التحضير…"):t("انتخاب تصویر از دستگاه","Choose image from device","اختر صورة من الجهاز")}</span><input type="file" accept="image/*" disabled={busy||loading} onChange={e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value="";if(f)void choose(f);}}/></label>
+    {source?<><div className="cover-preview"><canvas width={1200} height={500} ref={canvas} aria-label={t("پیش‌نمایش کاور","Cover crop preview","معاينة الغلاف")}/></div>
+      <div className="cover-sliders">
+      {([[t("بزرگ‌نمایی","Zoom","تكبير"),zoom,setZoom,1,3],[t("افقی","Horizontal","أفقي"),x,setX,-1,1],[t("عمودی","Vertical","عمودي"),y,setY,-1,1]] as [string,number,(v:number)=>void,number,number][]).map(([label,value,set,min,max])=><label key={label}><span>{label}</span><input disabled={busy} type="range" min={min} max={max} step=".01" value={value} onChange={e=>set(Number(e.target.value))}/></label>)}
+      </div></>:<small>{t("نسبت پیشنهادی: ۲٫۴ به ۱ · JPG، PNG یا WebP","Recommended ratio: 2.4:1 · JPG, PNG, WebP","النسبة المفضلة ٢٫٤:١ · JPG أو PNG أو WebP")}</small>}
+    {note&&<p className="cover-error" role="alert">{note}</p>}
+    <div className="cover-editor-actions"><button type="button" className="primary" disabled={!source||busy||loading} onClick={()=>void save()}>{busy?t("در حال ذخیره…","Saving…","جارٍ الحفظ…"):t("ذخیرهٔ کاور","Save cover","حفظ الغلاف")}</button>
+    {hasCover&&<button type="button" disabled={busy||loading} onClick={()=>void save(true)}>{t("بازگشت به پیش‌فرض","Restore default","استعادة الافتراضي")}</button>}</div>
+  </section>;
+}
 function Account() {
   usePageReady(true);
-  const [editing, setEditing] = state(false);
+  const [editing, setEditing] = state(false),[coverEditing,setCoverEditing]=state(false),
+    [hasCover,setHasCover]=state(me.profile.cover==="/api/profile-cover"),[coverVersion,setCoverVersion]=state(0),[coverBroken,setCoverBroken]=state(false);
+  const coverButton=useRef<HTMLButtonElement>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   effect(() => {
     if (!editing) return;
@@ -2794,9 +2818,24 @@ function Account() {
     );
     return () => cancelAnimationFrame(frame);
   }, [editing]);
+  effect(()=>{
+    if(!coverEditing)return;
+    const frame=requestAnimationFrame(()=>document.getElementById("profile-cover-editor")?.scrollIntoView({block:"start",behavior:"auto"}));
+    return()=>cancelAnimationFrame(frame);
+  },[coverEditing]);
+  function toggleSettings(){setCoverEditing(false);setEditing(!editing);}
+  function finishCover(value:boolean){
+    me.profile.cover=value?"/api/profile-cover":undefined;
+    setHasCover(value);setCoverVersion(Date.now());setCoverBroken(false);setCoverEditing(false);
+    toast(t("کاور پروفایل به‌روزرسانی شد.","Profile cover updated.","تم تحديث غلاف الحساب."));
+    requestAnimationFrame(()=>{coverButton.current?.scrollIntoView({block:"nearest",behavior:"auto"});coverButton.current?.focus({preventScroll:true});});
+  }
   return (
     <section className="account-dashboard">
-      <div className="account-identity">
+      <div className="account-identity profile-cover-card">
+        {hasCover&&!coverBroken&&<img className="profile-cover-image" src={"/api/profile-cover?v="+coverVersion} alt="" onError={()=>setCoverBroken(true)}/>}
+        <button ref={coverButton} className="cover-edit-button" type="button" aria-expanded={coverEditing} aria-controls="profile-cover-editor" onClick={()=>{setEditing(false);setCoverEditing(!coverEditing);}}><AccountIcon name="image"/><span>{t("تغییر کاور","Edit cover","تعديل الغلاف")}</span></button>
+        <div className="profile-identity-row">
         <button
           type="button"
           className="account-avatar"
@@ -2805,7 +2844,7 @@ function Account() {
             "Change profile photo",
             "تغيير الصورة",
           )}
-          onClick={() => setEditing(!editing)}
+          onClick={toggleSettings}
         >
           <ProfileAvatar value={me.profile.avatar} />
         </button>
@@ -2817,11 +2856,13 @@ function Account() {
           aria-controls="account-profile-settings"
           style={{ minWidth: 44, minHeight: 44, touchAction: "manipulation" }}
           aria-label={t("ویرایش حساب", "Edit account", "تعديل الحساب")}
-          onClick={() => setEditing(!editing)}
+          onClick={toggleSettings}
         >
           <AccountIcon name="edit" />
         </button>
+        </div>
       </div>
+      {coverEditing&&<ProfileCoverEditor hasCover={hasCover} onSaved={finishCover} onCancel={()=>setCoverEditing(false)}/>}
       {editing && (
         <div
           id="account-profile-settings"

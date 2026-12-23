@@ -148,7 +148,7 @@ export async function claimPairCode(req,env,db,user,sid){
     db.stmt("DELETE FROM devices WHERE k IN (SELECT key FROM sessions WHERE member=?) AND "+guard,old,tg,target),
     db.stmt("DELETE FROM sessions WHERE member=? AND "+guard,old,tg,target),
     db.stmt("DELETE FROM profile WHERE id=? AND "+guard,old,tg,target),
-    db.stmt("DELETE FROM images WHERE id=? AND "+guard,"avatar:"+old,tg,target),
+    db.stmt("DELETE FROM images WHERE id IN (?,?) AND "+guard,"avatar:"+old,"profile-cover:"+old,tg,target),
     db.stmt("DELETE FROM members WHERE id=? AND "+guard,old,tg,target),
     db.stmt("DELETE FROM telegram_links WHERE hash=? AND "+guard,linkHash,tg,target),
   ];

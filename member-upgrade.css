@@ -56,3 +56,32 @@
 .ok-site-footer small{font-size:11px;color:#ada4b1}
 @media(max-width:920px){.ok-site-footer{padding-bottom:calc(91px + env(safe-area-inset-bottom,0px));gap:9px}.ok-support{padding:14px}.vh-item{gap:9px}.vh-heading p{font-size:11px}}
 @media(min-width:850px){.viewing-history:not(.history-profile) .vh-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Personal profile cover: a private banner layered behind the existing identity. */
+.account-identity.profile-cover-card{position:relative;display:flex;align-items:flex-end;isolation:isolate;overflow:hidden;padding:0;gap:0;min-height:160px;aspect-ratio:12/5;border-radius:17px}
+.account-identity.profile-cover-card::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,#0b060e26 0%,transparent 30%,#080609d9 100%);pointer-events:none}
+.profile-cover-card .profile-cover-image{position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;object-fit:cover;object-position:center;z-index:-2}
+.profile-cover-card .profile-identity-row{display:flex;align-items:center;gap:13px;width:100%;min-width:0;padding:14px 17px}
+.profile-identity-row .account-avatar{width:clamp(54px,13vw,78px);height:clamp(54px,13vw,78px);flex:none;border-color:#ff455a;box-shadow:0 3px 14px #0008}
+.profile-identity-row .account-avatar svg{width:34px;height:34px}
+.profile-identity-row strong{font-size:clamp(16px,3.8vw,23px);line-height:1.35;min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 1px 5px #000}
+.profile-identity-row .account-edit{flex:none;background:#100b12b8;border:1px solid #ffffff27;color:white;box-shadow:0 2px 8px #0007}
+.profile-cover-card .cover-edit-button{position:absolute;top:11px;inset-inline-end:11px;z-index:2;display:flex;gap:6px;align-items:center;justify-content:center;min-height:38px;padding:7px 10px;background:#100b13d9;color:#fff;border:1px solid #ffffff35;border-radius:9px;font-size:12px;line-height:1.35;backdrop-filter:blur(8px)}
+.profile-cover-card .cover-edit-button svg{width:17px;height:17px;color:#ff7788}
+.profile-cover-editor.account-settings{display:grid;gap:13px;scroll-margin-top:85px;padding:15px;min-width:0}
+.cover-editor-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.cover-editor-heading h2{margin:0;font-size:18px}
+.cover-editor-heading p{margin:4px 0 0;color:#b9afb9;font-size:12px}
+.cover-editor-heading button{padding:5px 12px;min-height:40px;font-size:20px;line-height:1.2}
+.profile-cover-editor .cover-file{position:relative;display:flex;align-items:center;justify-content:center;gap:9px;min-height:60px;padding:10px;border:1px dashed #ff34496b;background:#ff34490c;border-radius:11px;color:#ffb4be;cursor:pointer;overflow:hidden}
+.cover-file input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.cover-file:focus-within{outline:2px solid #ff7788}
+.cover-preview{border:1px solid #ffffff22;overflow:hidden;border-radius:11px;background:#0b080c;aspect-ratio:12/5}
+.cover-preview canvas{display:block;width:100%;height:100%;margin:0;object-fit:contain}
+.cover-sliders{display:grid;gap:8px}
+.cover-sliders label{display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center;gap:9px;font-size:12px}
+.cover-sliders input{min-width:0;width:100%;padding:0;accent-color:#ff3449}
+.cover-editor-actions{display:flex;gap:8px;flex-wrap:wrap}
+.cover-editor-actions button{flex:1;min-height:44px}
+.cover-error{color:#ffb7bd;background:#a82d442c;padding:8px 11px;border-radius:8px;margin:0;font-size:13px}
+@media(max-width:420px){.profile-cover-card .profile-identity-row{padding:10px 12px;gap:9px}.profile-cover-card .cover-edit-button{top:8px;inset-inline-end:8px;min-height:38px}.profile-identity-row .account-edit{min-width:40px!important;min-height:40px!important}}
