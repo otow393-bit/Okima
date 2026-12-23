@@ -124,3 +124,9 @@
   .account-dashboard .account-settings .flex>button,
   .account-dashboard .account-settings .flex>form>button{padding-inline:10px;overflow-wrap:anywhere;white-space:normal}
 }
+
+.ok-support>summary{cursor:pointer;list-style:none}
+.ok-support>summary::-webkit-details-marker{display:none}
+.ok-support>summary::after{content:"";margin-inline-start:auto;flex:none;width:9px;height:9px;border:solid #b4aeb8;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.ok-support[open]>summary::after{transform:rotate(225deg)}
+.ok-support[open]>summary{margin-bottom:15px}

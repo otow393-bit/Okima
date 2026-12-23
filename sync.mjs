@@ -33,6 +33,82 @@ export function identify(name) {
       .trim() || name
   );
 }
+const showKey = (name) => norm(identify(name));
+const sameWork = (a, b) =>
+  (!a.aniId || !b.aniId || a.aniId === b.aniId) &&
+  (a.movie === undefined || b.movie === undefined || !!a.movie === !!b.movie);
+
+// Folds shows that are the same anime (re-uploaded folder, one folder per
+// season, loose episode files) into one. Nothing on Drive is touched.
+export async function mergeDuplicates(db) {
+  const rows = await db.all(
+    "SELECT id,name,meta,hidden,featured,(SELECT count(*) FROM media WHERE show=shows.id AND active=1) files FROM shows",
+  );
+  const rank = (r) => [!r.hidden, !!r.info.manual, r.files > 0, !!r.info.cover, r.files].map(Number);
+  for (const r of rows) r.info = JSON.parse(r.meta || "{}");
+  rows.sort((a, b) => {
+    const x = rank(a), y = rank(b), i = x.findIndex((v, n) => v !== y[n]);
+    return i < 0 ? 0 : y[i] - x[i];
+  });
+  const kept = new Map();
+  let merged = 0;
+  for (const r of rows) {
+    const key = showKey(r.name);
+    if (!key) continue;
+    const list = kept.get(key) || kept.set(key, []).get(key);
+    const main = list.find((m) => sameWork(m.info, r.info));
+    if (!main) { list.push(r); continue; }
+    await db.batch([
+      db.stmt("UPDATE media SET show=? WHERE show=?", main.id, r.id),
+      db.stmt("UPDATE dirs SET show=? WHERE show=?", main.id, r.id),
+      db.stmt("INSERT OR IGNORE INTO fav(uid,show,since) SELECT uid,?,since FROM fav WHERE show=?", main.id, r.id),
+      db.stmt("UPDATE OR IGNORE marks SET show=? WHERE show=?", main.id, r.id),
+      db.stmt("DELETE FROM fav WHERE show=?", r.id),
+      db.stmt("DELETE FROM marks WHERE show=?", r.id),
+      db.stmt("DELETE FROM jobs WHERE task=?", "meta:" + r.id),
+      db.stmt("DELETE FROM shows WHERE id=?", r.id),
+    ]);
+    // Bounded per run to stay within Worker limits; the next sync continues.
+    if (++merged >= 5) break;
+  }
+  return merged;
+}
+
+// Fast path: newly uploaded files in a known anime folder are attached right
+// away instead of waiting for the full scan to reach that folder.
+export async function addNewFiles(env, db) {
+  const p = new URLSearchParams({
+    q: "createdTime > '" + new Date(now() - 6 * 3600000).toISOString() + "' and trashed=false and mimeType != 'application/vnd.google-apps.folder'",
+    fields: "files(id,name,size,md5Checksum,parents)",
+    orderBy: "createdTime desc",
+    pageSize: "100",
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true",
+  });
+  const r = await drive(env, "?" + p);
+  if (!r.ok) throw Error("Drive " + r.status);
+  const files = ((await r.json()).files || []).filter((f) => f.parents?.[0]).slice(0, 100);
+  if (!files.length) return 0;
+  const marks = (a) => a.map(() => "?").join(",");
+  const known = new Set((await db.all(`SELECT drive FROM media WHERE drive IN (${marks(files)})`, ...files.map((f) => f.id))).map((x) => x.drive));
+  const parents = [...new Set(files.map((f) => f.parents[0]))].slice(0, 90);
+  const dirs = new Map((await db.all(`SELECT * FROM dirs WHERE id IN (${marks(parents)})`, ...parents)).map((x) => [x.id, x]));
+  const roots = String(env.FOLDER_ID || "").split(",").map((x) => x.trim());
+  const ops = [];
+  for (const f of files) {
+    const [parent, root, show, path] = Object.values(dirs.get(f.parents[0]) || {});
+    if (known.has(f.id) || !show || !roots.includes(root)) continue;
+    const info = parse(f.name, path);
+    if (info.kind !== "video" && info.kind !== "sub") continue;
+    ops.push(db.stmt(
+      "INSERT OR IGNORE INTO media(id,drive,root,show,parent,name,season,ep,version,kind,size,hash,seen,added) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",
+      uuid(), f.id, root, show, parent, f.name, info.season, info.ep, info.version, info.kind,
+      +f.size || 0, f.md5Checksum || null, now(), now(), show,
+    ));
+  }
+  if (ops.length) await db.batch(ops.slice(0, 30));
+  return ops.length;
+}
 export function parse(name, dir = "") {
   let ext = name.split(".").pop().toLowerCase(),
     base = name.slice(0, -ext.length - 1);
@@ -42,7 +118,8 @@ export function parse(name, dir = "") {
   let ep =
     base.match(
       /(?:\b(?:s\d+)?e(?:p(?:isode)?)?[ ._-]*|قسمت\s*)(\d{1,4})(?!\d)/i,
-    )?.[1] || base.match(/^(?:.*?\s-\s)?(\d{1,3})(?:\D|$)/)?.[1];
+    )?.[1] || base.match(/^(?:.*?\s-\s)?(\d{1,3})(?:\D|$)/)?.[1] ||
+    base.replace(/\[[^\]]*\]|\([^)]*\)|\b(?:\d{3,4}p|x26[45]|10bit)\b/gi, "").match(/[ _.-](\d{1,3})(?:v\d)?[ _.-]*$/)?.[1];
   const season = +(
     (base + "/" + dir).match(
       /(?:\bs(?:eason)?[ ._-]*|فصل\s*)(\d{1,3})/i,
@@ -125,6 +202,8 @@ export async function removeShow(db, id) {
   // D1 batch is atomic. The source ID stays excluded on every future Drive scan.
   await db.batch([
     db.stmt("INSERT OR IGNORE INTO removed_sources SELECT source,? FROM shows WHERE id=? AND source IS NOT NULL AND source<>''", now(), id),
+    db.stmt("INSERT OR IGNORE INTO removed_sources SELECT id,? FROM dirs WHERE show=?", now(), id),
+    db.stmt("INSERT OR IGNORE INTO removed_sources SELECT drive,? FROM media WHERE show=?", now(), id),
     db.stmt("DELETE FROM jobs WHERE json_extract(data,'$.show')=? OR json_extract(data,'$.parent') IN (SELECT id FROM dirs WHERE show=?) OR json_extract(data,'$.drive') IN (SELECT drive FROM media WHERE show=?) OR task=?", id, id, id, "meta:" + id),
     db.stmt("DELETE FROM tickets WHERE media IN (SELECT id FROM media WHERE show=?)", id),
     db.stmt("DELETE FROM history WHERE media IN (SELECT id FROM media WHERE show=?)", id),
@@ -167,6 +246,7 @@ export async function start(env, db, manual = false) {
   if (roots.some(root => !/^[\w-]{5,150}$/.test(root) || root.includes("REPLACE")))
     throw Error("FOLDER_ID");
   await ensureRemovalTable(db);
+  if (!(await db.one("SELECT 1 FROM jobs WHERE task LIKE 'scan:%'"))) await mergeDuplicates(db);
   for (const root of roots) {
     // A failed job used to block this root forever. Restart exhausted pages
     // from their first page, preserving the generation stamp and deletion safety.
@@ -222,7 +302,21 @@ async function scan(env, db, d) {
       if (old.removed) continue;
       const name = identify(f.name);
       let meta;
-      if (old.id) {
+      // Already linked to a show (merged folder or file), or same anime by name.
+      let linked = old.id ? null : await db.one(
+        "SELECT id,meta FROM shows WHERE id=COALESCE((SELECT show FROM dirs WHERE id=?),(SELECT show FROM media WHERE drive=?))",
+        f.id, f.id,
+      );
+      if (!old.id && !linked) {
+        const key = showKey(f.name);
+        linked = (await db.all("SELECT id,name,meta FROM shows"))
+          // An unnumbered loose file next to a series is a separate movie.
+          .find((x) => showKey(x.name) === key && (folder || /\d/.test(f.name.replace(/\.\w+$/, "")) || JSON.parse(x.meta || "{}").movie));
+      }
+      if (linked) {
+        show = linked.id;
+        meta = JSON.parse(linked.meta || "{}");
+      } else if (old.id) {
         show = old.id;
         meta = JSON.parse(old.meta || "{}");
         if (old.name !== name)

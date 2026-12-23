@@ -1,3 +1,4 @@
+import { art } from './anime.mjs';
 const cache = new Map();
 const normalize = s => String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const clean = s => String(s||'').replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
@@ -5,7 +6,7 @@ const aliases = { 'دراگون بال':'Dragon Ball', 'دراگون بال سو
 const status = s => ({'Finished Airing':'FINISHED','Currently Airing':'RELEASING','Not yet aired':'NOT_YET_RELEASED',finished:'FINISHED',current:'RELEASING',upcoming:'NOT_YET_RELEASED'})[s] || s || '';
 const query = `query($q:String){Page(perPage:20){media(search:$q,type:ANIME,isAdult:false){id title{romaji english native} synonyms seasonYear format episodes averageScore status genres description(asHtml:false) coverImage{large extraLarge} bannerImage studios(isMain:true){nodes{name}}}}}`;
 async function request(fetcher,url,opts={}){const r=await fetcher(url,{...opts,signal:AbortSignal.timeout(3200)});if(!r.ok)throw Error('HTTP '+r.status);return r.json();}
-function pack(x){return {...x,desc:clean(x.desc).slice(0,1800),aliases:[...new Set((x.aliases||[]).filter(Boolean))].join(', '),genres:(x.genres||[]).filter(Boolean).join(', ')};}
+function pack(x){return {...x,cover:art(x.cover),banner:art(x.banner),desc:clean(x.desc).slice(0,1800),aliases:[...new Set((x.aliases||[]).filter(Boolean))].join(', '),genres:(x.genres||[]).filter(Boolean).join(', ')};}
 async function providers(q,fetcher){return Promise.allSettled([
 request(fetcher,'https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,variables:{q}})}).then(r=>{if(!r.data?.Page?.media)throw Error('AniList response');return r.data.Page.media.map(x=>pack({source:'AniList',aniId:x.id,title:x.title.english||x.title.romaji,aliases:[x.title.romaji,x.title.native,...(x.synonyms||[])],year:x.seasonYear,count:x.episodes,score:x.averageScore,status:x.status,genres:x.genres,desc:x.description,cover:x.coverImage?.extraLarge||x.coverImage?.large,banner:x.bannerImage,studio:x.studios?.nodes?.map(n=>n.name).join(', '),movie:x.format==='MOVIE',format:x.format}));}),
 request(fetcher,'https://api.jikan.moe/v4/anime?sfw=true&limit=20&q='+encodeURIComponent(q)).then(r=>{if(!Array.isArray(r.data))throw Error('Jikan response');return r.data.map(x=>pack({source:'Jikan',title:x.title_english||x.title,aliases:[x.title,x.title_japanese,...(x.title_synonyms||[])],year:x.year||x.aired?.prop?.from?.year,count:x.episodes,score:x.score==null?null:Math.round(x.score*10),status:status(x.status),genres:x.genres?.map(g=>g.name),desc:x.synopsis,cover:x.images?.webp?.large_image_url||x.images?.jpg?.large_image_url,studio:x.studios?.map(n=>n.name).join(', '),movie:x.type==='Movie',format:x.type}));}),

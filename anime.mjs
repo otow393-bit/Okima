@@ -17,7 +17,8 @@ export function art(s) {
   if (!s) return "";
   try {
     const u = new URL(s);
-    if (u.protocol === "https:" && !u.username && !u.password && ["media.kitsu.app", "media.kitsu.io"].includes(u.hostname) && /^\/anime\/(poster_images|cover_images)\//.test(u.pathname)) return u.href;
+    if (u.protocol === "https:" && !u.username && !u.password && ["media.kitsu.app", "media.kitsu.io"].includes(u.hostname) && /^\/(anime|system)\//.test(u.pathname)) return u.href;
+    if (u.protocol === "https:" && u.hostname === "image.tmdb.org" && u.pathname.startsWith("/t/p/")) return u.href;
     if (u.protocol === "https:" && ["cdn.myanimelist.net", "static.tvmaze.com"].includes(u.hostname)) return u.href;
     return u.protocol === "https:" &&
       /^(s4|s3)\.anilist\.co$/.test(u.hostname) &&

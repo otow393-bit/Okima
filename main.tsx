@@ -2445,7 +2445,6 @@ function Show({
               <Art hero priority src={s.banner || s.cover} />
             </div>
           ))}
-        {m&&<FeedbackPanel media={m.id}/>}
       </div>
       <div className="show-side">
         {" "}
@@ -4272,20 +4271,20 @@ function TelegramAdmin(){
   </section>;
 }
 
-function FeedbackPanel({media}:{media?:string}){
+function FeedbackPanel(){
   const [category,setCategory]=state("suggestion"),[message,setMessage]=state(""),[contact,setContact]=state(""),[busy,setBusy]=state(false),[note,setNote]=state(""),[sent,setSent]=state(false);
   const choices=[
     ["suggestion",t("پیشنهاد","Suggestion","اقتراح")],["playback",t("گزارش مشکل پخش","Playback issue","مشكلة تشغيل")],
     ["request",t("درخواست انیمه","Anime request","طلب أنمي")],["contact",t("ارتباط با مدیر","Contact","تواصل مع الإدارة")],
   ];
-  return <section className="ok-support" id="support">
-    <div className="ok-support-heading"><span className="ok-support-icon"><TelegramIcon/></span><div><h2>{t("پیشنهادات و ارتباط با ما","Suggestions & support","الاقتراحات والتواصل")}</h2><p>{t("نظرت را مستقیم برای مدیریت اوکیما بفرست.","Send your feedback directly to Okima support.","أرسل ملاحظاتك مباشرة إلى إدارة أوكيما.")}</p></div></div>
+  return <details className="ok-support" id="support" open={location.hash==="#support"||undefined}>
+    <summary className="ok-support-heading"><span className="ok-support-icon"><TelegramIcon/></span><div><h2>{t("پیشنهادات و ارتباط با ما","Suggestions & support","الاقتراحات والتواصل")}</h2><p>{t("نظرت را مستقیم برای مدیریت اوکیما بفرست.","Send your feedback directly to Okima support.","أرسل ملاحظاتك مباشرة إلى إدارة أوكيما.")}</p></div></summary>
     {!me.feedbackEnabled?<p className="ok-support-note">{t("ارسال پیام در حال حاضر فعال نیست.","Messaging is not configured yet.","المراسلة غير مفعلة حاليًا.")}</p>:
       <form onSubmit={async e=>{
         e.preventDefault();if(busy||message.trim().length<5)return;
         setBusy(true);setSent(false);setNote("");
         try{
-          await telegramApi("feedback",{category,message:message.trim(),contact:contact.trim(),...(media?{media}:{})},undefined,15000);
+          await telegramApi("feedback",{category,message:message.trim(),contact:contact.trim()},undefined,15000);
           setMessage("");setContact("");setSent(true);setNote(t("پیامت با موفقیت برای مدیریت ارسال شد.","Your message was delivered.","تم إرسال رسالتك بنجاح."));
         }catch(err:any){
           const code=err?.message;
@@ -4295,11 +4294,11 @@ function FeedbackPanel({media}:{media?:string}){
         <label>{t("موضوع","Topic","الموضوع")}<select value={category} onChange={e=>setCategory(e.target.value)} disabled={busy}>{choices.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
         <label>{t("متن پیام","Message","الرسالة")}<textarea rows={4} required minLength={5} maxLength={1600} value={message} disabled={busy} onChange={e=>setMessage(e.target.value)} placeholder={t("چیزی که می‌خواهی به ما بگویی…","Tell us what you think…","أخبرنا برأيك…")}/></label>
         <label>{t("راه ارتباطی برای دریافت پاسخ (اختیاری)","Reply contact (optional)","وسيلة الرد (اختياري)")}<input maxLength={120} disabled={busy} value={contact} onChange={e=>setContact(e.target.value)} placeholder="@username" dir="auto"/></label>
-        <small>{t("متن پیام، راه ارتباطی اختیاری و مشخصات قسمت (اگر از صفحه پخش ارسال کنی) به تلگرام مدیریت منتقل می‌شود.","Your message, optional contact and episode details (when sent from the player) are sent to the owner's Telegram.","تُرسل الرسالة ووسيلة التواصل الاختيارية وتفاصيل الحلقة إلى تلغرام الإدارة.")}</small>
+        <small>{t("متن پیام و راه ارتباطی اختیاری به تلگرام مدیریت منتقل می‌شود.","Your message and optional contact are sent to the owner's Telegram.","تُرسل الرسالة ووسيلة التواصل الاختيارية إلى تلغرام الإدارة.")}</small>
         <div className="ok-support-bottom"><button className="primary" disabled={busy||message.trim().length<5} type="submit"><TelegramIcon/>{busy?t("در حال ارسال…","Sending…","جارٍ الإرسال…"):t("ارسال پیام","Send message","إرسال الرسالة")}</button><small dir="ltr">{message.length}/1600</small></div>
         {note&&<p className={sent?"ok-support-success":"ok-support-error"} role="status">{note}</p>}
       </form>}
-  </section>;
+  </details>;
 }
 function SiteFooter(){
   return <footer className="ok-site-footer">

@@ -851,7 +851,7 @@ async function route(req, env) {
   }
   return json({}, 404);
 }
-import { database, start, tick, uuid, norm, now, enqueue, removeShow, scanStatus } from "./sync.mjs";
+import { database, start, tick, uuid, norm, now, enqueue, removeShow, scanStatus, addNewFiles } from "./sync.mjs";
 import { stream } from "./stream.mjs";
 export default {
   async fetch(req, env) {
@@ -883,6 +883,8 @@ export default {
       if (new Date(evt.scheduledTime || now()).getUTCMinutes() % 5 === 0)
         await start(env, db);
       await tick(env, db);
+      try { await addNewFiles(env, db); }
+      catch { console.warn("New file check delayed"); }
     }
     // Existing cron also delivers optional favorites notifications; independent
     // of Drive sync and limited to a small batch to respect Worker quotas.
