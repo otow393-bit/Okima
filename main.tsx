@@ -213,12 +213,150 @@ function HomeResume({ catalog }: { catalog: Row[] }) {
     </section>
   );
 }
+function ExploreIcon({ name }: { name: string }) {
+  const paths: Record<string, string> = {
+    action:
+      "M4 2h3l10 12-3 3L4 5zM13 18l5-5m-2 3 5 5M17 2h3v3l-5 5-2-2zM9 14l-2 3-3 3m2-7 5 5",
+    adventure:
+      "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM17 7l-3 7-7 3 3-7zM10 10l4 4",
+    fantasy:
+      "M9.5 4c1.2 5.3 2.5 6.6 7.5 8-5 1.3-6.3 2.7-7.5 8C8.1 14.7 7 13.3 2 12c5-1.4 6.1-2.7 7.5-8ZM19 2v6m-3-3h6m-3 11v5m-2.5-2.5h5",
+    romance: "M12 21 3.5 12C-2 5 7 .2 12 6.5 17 .2 26 5 20.5 12z",
+    mystery:
+      "M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2 6 6 6M8 8c0-3 5-3 4 0 0 1-2 1-2 3m0 3h.1",
+    comedy:
+      "M3 4q9 3 18 0v6q0 8-9 12-9-4-9-12ZM6 10q2-3 4 0m4 0q2-3 4 0m-10 4q4 6 8 0",
+    drama:
+      "M4 3c5 3 11 3 16 0v7c0 6-4 10-8 12-4-2-8-6-8-12ZM7 10l3 1m4 0 3-1m-8 7q3-4 6 0",
+    scifi:
+      "M3 12a9 9 0 0 1 17-4M21 12A9 9 0 0 1 4 16M6 9c-13 10 6 7 14 2 5-4 0-5-6-3",
+    horror: "M4 21V10a8 8 0 0 1 16 0v11l-4-2-4 2-4-2zM9 9v2m6-2v2m-4 4h2",
+    crime:
+      "M5 12V9a7 7 0 0 1 14 0v3M5 12c-4 0-3 5 1 5h2v4h8v-4h2c4 0 5-5 1-5Zm3-2v2m8-2v2m-4 5v4",
+    sports:
+      "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2v20M5 5q10 7 0 14m14 0Q9 12 19 5",
+    music:
+      "M9 18V6l12-3v12M9 18a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0Zm12-3a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0Z",
+    other: "M3 4h18v16H3ZM7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4M7 12h10",
+    filter:
+      "M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11M12 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM17 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM10 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z",
+  };
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    >
+      <path d={Object.hasOwn(paths, name) ? paths[name] : paths.other} />
+    </svg>
+  );
+}
+const genreName = (x: Row) => x[lang] || x.fa;
+const byGenre = t("انیمه بر اساس ژانر", "Anime by genre", "الأنمي حسب النوع");
+const aiLabel = t("جست‌وجوی هوشمند", "Smart search", "بحث ذكي");
+function GenreShelf() {
+  const [genres] = useLoad("genres"),
+    [open, expand] = state(false);
+  if (!genres) return null;
+  if (genres.failure) return <Loading v={genres} />;
+  return (
+    <section className="home-shelf genres">
+      <div className="genre-top">
+        <h2>{byGenre}</h2>
+        {genres.length > 8 && (
+          <button aria-expanded={open} onClick={() => expand(!open)}>
+            {open
+              ? t("کمتر", "Show less", "عرض أقل")
+              : t("همهٔ ژانرها", "All genres", "كل الأنواع")}
+            <AccountIcon name="chevron" />
+          </button>
+        )}
+      </div>
+      {genres.length ? (
+        <div className="genre-grid">
+          {genres.slice(0, open ? genres.length : 8).map((g: Row) => (
+            <a key={g.key} href={"/browse?genres=" + encodeURIComponent(g.key)}>
+              <ExploreIcon name={g.key} />
+              <span>
+                <strong>{genreName(g)}</strong>
+                <small>
+                  {Number(g.count).toLocaleString(lang)}{" "}
+                  {t("عنوان", g.count === 1 ? "title" : "titles", "عمل")}
+                </small>
+              </span>
+              <AccountIcon name="chevron" />
+            </a>
+          ))}
+        </div>
+      ) : (
+        <p>
+          {t(
+            "هنوز برای آثار منتشرشده ژانری ثبت نشده است.",
+            "No genres available yet.",
+            "لا توجد أنواع مسجّلة بعد.",
+          )}
+        </p>
+      )}
+    </section>
+  );
+}
+function SoloCard({ item }: { item: Row }) {
+  return (
+    <a className="card single-card" href={"/anime/" + item.id}>
+      <Art src={item.cover} />
+      <div>
+        <strong dir="auto">{title(item)}</strong>
+        <small>
+          {[
+            item.year,
+            item.movie
+              ? t("فیلم", "Movie", "فيلم")
+              : t("سریال", "Series", "مسلسل"),
+            item.studio,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </small>
+        {item.desc && <p dir="auto">{item.desc}</p>}
+        {item.progress > 0 && <progress value={item.progress} max="1" />}
+      </div>
+      <PlayerIcon name="play" />
+    </a>
+  );
+}
+function Shelf({
+  label,
+  list,
+  skip,
+}: {
+  label: string;
+  list: Row[];
+  skip?: Row[];
+}) {
+  if (!Array.isArray(list) || !list.length) return null;
+  if (
+    skip &&
+    skip.length === list.length &&
+    list.every((x) => skip.some((y) => x.id === y.id))
+  )
+    return null;
+  return (
+    <section className="home-shelf">
+      <h2>{label}</h2>
+      {list.length === 1 ? <SoloCard item={list[0]} /> : <Cards list={list} />}
+    </section>
+  );
+}
+
 function Home() {
   const [rows] = useLoad("list"),
     [series] = useLoad("list?movie=0&sort=score"),
     [movies] = useLoad("list?movie=1&sort=score"),
     [recent] = useLoad("list?sort=latest"),
-    [popular] = useLoad("list?sort=popular"),
     [i, slide] = state(0);
   if (!rows || rows.failure) return <Loading v={rows} />;
   const hero = rows.filter((r: Row) => r.featured),
@@ -275,21 +413,18 @@ function Home() {
         </div>
       </section>
       <HomeResume catalog={rows} />
-      {[
-        [t("تازه‌ها", "Latest", "الأحدث"), recent],
-        [t("محبوب‌ترین‌ها", "Popular", "الأكثر مشاهدة"), popular],
-        [t("فیلم‌های سینمایی", "Movies", "أفلام"), movies],
-        [t("سریال‌ها", "Series", "مسلسلات"), series],
-      ].map(
-        ([label, list]) =>
-          Array.isArray(list) &&
-          list.length > 0 && (
-            <section className="home-shelf" key={label}>
-              <h2>{label}</h2>
-              <Cards list={list} />
-            </section>
-          ),
-      )}
+      <Shelf label={t("تازه‌ها", "Latest", "الأحدث")} list={recent} />
+      <GenreShelf />
+      <Shelf
+        label={t("فیلم‌های سینمایی", "Movies", "أفلام")}
+        list={movies}
+        skip={recent}
+      />
+      <Shelf
+        label={t("سریال‌ها", "Series", "مسلسلات")}
+        list={series}
+        skip={recent}
+      />
     </div>
   );
 }
@@ -301,12 +436,19 @@ const statuses = {
   CANCELLED: t("لغوشده", "Cancelled", "ملغى"),
 };
 function Catalog() {
-  const initial = new URLSearchParams(params);
-  if (!initial.has("sort")) initial.set("sort", "latest");
-  const [query, set] = state(initial.toString()),
-    [rows, update] = state<Row[]>([]),
+  const [genres] = useLoad("genres");
+  const [input, change] = state(() => Object.fromEntries(params));
+  const [advanced, open] = state(false);
+  const [rows, update] = state<Row[]>([]),
     [more, next] = state(false),
-    [busy, loading] = state(false);
+    [shown, show] = state(24);
+  const [busy, loading] = state(true),
+    [mode, status] = state(""),
+    [failure, fail] = state("");
+  const [request, run] = state(() => ({
+    filter: input,
+    smart: params.has("q") && params.get("smart") === "1",
+  }));
   const [terms, save] = state<string[]>(() => {
     try {
       const list = JSON.parse(localStorage.getItem("terms") || "[]");
@@ -317,143 +459,343 @@ function Catalog() {
       return [];
     }
   });
-  const seq = useRef(0);
-  async function load(start: number) {
-    const ticket = ++seq.current;
-    loading(true);
-    try {
-      const list = await api("list?" + query + "&offset=" + start);
-      if (ticket === seq.current) {
-        update(start ? [...rows, ...list] : list);
-        next(list.length === 24);
-      }
-    } finally {
-      if (ticket === seq.current) loading(false);
-    }
-  }
-  effect(() => {
-    seq.current++;
-    const timer = setTimeout(() => load(0), 250);
-    return () => clearTimeout(timer);
-  }, [query]);
+  const serial = useRef(0);
+  const { filter, smart } = request;
+  const ranked = !!(filter.q?.trim() || filter.genres);
+  const saved = !!input.saved;
+  const available: Row[] = Array.isArray(genres) ? genres : [];
+  const picked = available.find(
+    (g) => g.key === input.genres || [g.fa, g.en, g.ar].includes(input.genres),
+  );
+  const select = (name: string) => ({
+    name,
+    value: input[name] || "",
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+      patch(name, e.currentTarget.value),
+  });
   const filters = {
-    q: t("جست‌وجو", "Search", "بحث"),
-    genres: t("ژانر", "Genre", "النوع"),
     year: t("سال", "Year", "السنة"),
     quality: t("کیفیت", "Quality", "الجودة"),
     lang: t("زبان", "Language", "اللغة"),
     collection: t("مجموعه", "Collection", "المجموعة"),
   };
+  const options = { ...filters, movie: "", status: "", sort: "", genres: "" };
+  const count = Object.keys(options).filter(
+    (k) => input[k] && k !== "genres",
+  ).length;
+  function search(data: Record<string, string>, ai: boolean) {
+    const cleaned = Object.fromEntries(
+      Object.entries(data).filter(
+        ([k, v]) =>
+          v.trim() && ["q", "saved", ...Object.keys(options)].includes(k),
+      ),
+    );
+    const url = new URLSearchParams(cleaned);
+    if (ai && cleaned.q) url.set("smart", "1");
+    history.replaceState(
+      null,
+      "",
+      location.pathname + (url.size ? "?" + url : ""),
+    );
+    serial.current++;
+    change(data);
+    run({ filter: cleaned, smart: ai && !!cleaned.q });
+    fail("");
+    loading(true);
+    status("");
+    next(false);
+    show(24);
+    update([]);
+  }
+  function patch(k: string, v: string) {
+    search({ ...input, [k]: v }, k !== "q" && smart);
+  }
+  function submit(q = input.q || "") {
+    const value = q.trim().slice(0, 320);
+    if (value) {
+      const items = Array.from(new Set([value, ...terms])).slice(0, 8);
+      save(items);
+      try {
+        localStorage.setItem("terms", JSON.stringify(items));
+      } catch {}
+    }
+    search({ ...input, q: value }, !!value);
+  }
+  async function load(start: number) {
+    const seq = ++serial.current;
+    loading(true);
+    fail("");
+    try {
+      if (ranked) {
+        const result = await api("search", { ...filter, smart });
+        if (seq === serial.current) {
+          update(result.items);
+          status(result.mode);
+          next(false);
+        }
+      } else {
+        const url = new URLSearchParams(filter);
+        url.set("offset", String(start));
+        if (!url.has("sort")) url.set("sort", "latest");
+        const list = await api("list?" + url);
+        if (seq === serial.current) {
+          update((old) => (start ? [...old, ...list] : list));
+          next(list.length === 24);
+        }
+      }
+    } catch (err: any) {
+      if (seq === serial.current) fail(err.message || error);
+    } finally {
+      if (seq === serial.current) loading(false);
+    }
+  }
+  effect(() => {
+    const timer = setTimeout(() => load(0), !smart && filter.q ? 340 : 0);
+    return () => {
+      clearTimeout(timer);
+      serial.current++;
+    };
+  }, [request]);
+  const hints = [
+    t("شبیه وان پیس", "Something like One Piece", "شيء مثل ون بيس"),
+    t("اکشن بدون ترس", "Action without horror", "أكشن بدون رعب"),
+    t(
+      "معمایی با پایان غافلگیرکننده",
+      "Mystery with a twist",
+      "غموض بنهاية مفاجئة",
+    ),
+  ];
+  const alerts: Record<string, string> = {
+    ai: t("نتایج جست‌وجوی هوشمند", "AI search results", "نتائج البحث الذكي"),
+    preview: t("نتایج اولیه", "Quick results", "نتائج أولية"),
+    limited: t(
+      "سهمیهٔ جست‌وجوی هوشمند فعلاً پر شده. نتایج از آرشیو سایت هستند.",
+      "AI limit reached. Showing local matches.",
+      "تم بلوغ حد البحث الذكي. هذه نتائج محلية.",
+    ),
+    unavailable: t(
+      "Gemini فعلاً در دسترس نیست. نتایج از آرشیو سایت هستند.",
+      "Gemini is unavailable. Showing local matches.",
+      "خدمة Gemini غير متاحة. هذه نتائج محلية.",
+    ),
+    unconfigured: t(
+      "جست‌وجوی هوشمند فعال نشده. نتایج از آرشیو سایت هستند.",
+      "AI is not configured. Showing local matches.",
+      "البحث الذكي غير مفعّل. هذه نتائج محلية.",
+    ),
+  };
   return (
-    <>
-      <h2>
-        {params.has("saved")
-          ? t("فهرست من", "My list", "قائمتي")
-          : t("کاوش در آرشیو", "Explore", "استكشف")}
-      </h2>
-      <form
-        className="flex"
-        onChange={(e) => {
-          const p = new URLSearchParams(new FormData(e.currentTarget) as any);
-          for (const k of Array.from(p.keys())) if (!p.get(k)) p.delete(k);
-          history.replaceState(null, "", "?" + p);
-          set(p.toString());
-        }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          let term = new URLSearchParams(query).get("q");
-          if (term) {
-            let items = Array.from(new Set([term, ...terms])).slice(0, 8);
-            save(items);
-            localStorage.setItem("terms", JSON.stringify(items));
-          }
-        }}
-      >
-        {params.has("saved") && <input type="hidden" name="saved" value="1" />}
-        {Object.entries(filters).map(([k, v]) => (
-          <input
-            key={k}
-            name={k}
-            aria-label={v}
-            defaultValue={params.get(k) || ""}
-            placeholder={v}
-            list={k === "q" ? "suggest" : undefined}
-          />
-        ))}
-        <datalist id="suggest">
-          {[...terms, ...rows.map(title)].map((v, i) => (
-            <option key={i} value={v} />
-          ))}
-        </datalist>
-        <select
-          aria-label={t("نوع اثر", "Format", "نوع العمل")}
-          name="movie"
-          defaultValue={params.get("movie") || ""}
+    <SiteLayout
+      catalog={{
+        value: input.q || "",
+        edit: (value) => patch("q", value),
+        submit: () => submit(),
+        busy: smart && busy,
+      }}
+    >
+      <section className="finder">
+        <form
+          className="search-panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!input.q?.trim()) {
+              document.querySelector<HTMLInputElement>(".quick input")?.focus();
+              return;
+            }
+            submit();
+          }}
         >
-          <option value="">{t("همه", "All", "الكل")}</option>
-          <option value="0">{t("سریال", "Series", "مسلسل")}</option>
-          <option value="1">{t("فیلم", "Movie", "فيلم")}</option>
-        </select>
-        <select
-          aria-label={t("وضعیت پخش", "Status", "حالة العرض")}
-          name="status"
-          defaultValue={params.get("status") || ""}
-        >
-          <option value="">{t("وضعیت", "Status", "الحالة")}</option>
-          {Object.entries(statuses).map(([k, label]) => (
-            <option key={k} value={k}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label={t("مرتب‌سازی", "Sort by", "ترتيب حسب")}
-          name="sort"
-          defaultValue={params.get("sort") || ""}
-        >
-          <option value="latest">{t("تازه‌ها", "Latest", "الأحدث")}</option>
-          <option value="name">
-            {t("به‌ترتیب حروف الفبا", "A–Z", "أبجديًا")}
-          </option>
-          <option value="score">{t("امتیاز", "Rating", "التقييم")}</option>
-          <option value="popular">{t("محبوب", "Popular", "رائج")}</option>
-        </select>
-        <button>{t("جست‌وجو", "Search", "بحث")}</button>
-      </form>
-      <div className="flex">
-        {terms.map((v) => (
-          <a key={v} href={"/browse?q=" + encodeURIComponent(v)}>
-            {v}
-          </a>
-        ))}
-        {!!terms.length && (
-          <button
-            onClick={() => {
-              localStorage.removeItem("terms");
-              save([]);
-            }}
-          >
+          <div className="search-line">
+            <h1>{saved ? t("فهرست من", "My list", "قائمتي") : aiLabel}</h1>
+            <button className="primary find-submit" disabled={smart && busy}>
+              <ExploreIcon name="fantasy" />
+              {t("جست‌وجو", "Search", "بحث")}
+            </button>
+            <button
+              type="button"
+              className="filter-toggle"
+              aria-expanded={advanced}
+              aria-controls="filters"
+              onClick={() => open(!advanced)}
+            >
+              <ExploreIcon name="filter" />
+              {t("فیلترها", "Filters", "عوامل التصفية")}
+              {count ? " (" + count + ")" : ""}
+            </button>
+          </div>
+          <div id="filters" hidden={!advanced}>
+            <label>
+              {t("ژانر", "Genre", "النوع")}
+              <select {...select("genres")}>
+                <option value="">
+                  {t("همهٔ ژانرها", "All genres", "كل الأنواع")}
+                </option>
+                {input.genres &&
+                  !available.some((g) => g.key === input.genres) && (
+                    <option value={input.genres}>{input.genres}</option>
+                  )}
+                {available.map((g) => (
+                  <option key={g.key} value={g.key}>
+                    {genreName(g)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("نوع اثر", "Format", "نوع العمل")}
+              <select {...select("movie")}>
+                <option value="">{t("همه", "All", "الكل")}</option>
+                <option value="0">{t("سریال", "Series", "مسلسل")}</option>
+                <option value="1">{t("فیلم", "Movie", "فيلم")}</option>
+              </select>
+            </label>
+            <label>
+              {t("وضعیت پخش", "Status", "حالة العرض")}
+              <select {...select("status")}>
+                <option value="">{t("همه", "All", "الكل")}</option>
+                {Object.entries(statuses).map(([k, v]) => (
+                  <option value={k} key={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("مرتب‌سازی", "Order", "الترتيب")}
+              <select {...select("sort")}>
+                <option value="">
+                  {ranked
+                    ? t("مرتبط‌ترین", "Relevance", "الأكثر صلة")
+                    : t("پیش‌فرض", "Default", "افتراضي")}
+                </option>
+                <option value="latest">
+                  {t("تازه‌ها", "Latest", "الأحدث")}
+                </option>
+                <option value="score">
+                  {t("امتیاز", "Rating", "التقييم")}
+                </option>
+                <option value="name">{t("نام", "Title", "الاسم")}</option>
+              </select>
+            </label>
+            {Object.entries(filters).map(([k, label]) => (
+              <label key={k}>
+                {label}
+                <input
+                  {...select(k)}
+                  placeholder={t("همه", "Any", "الكل")}
+                  maxLength={80}
+                  inputMode={k === "year" ? "numeric" : "text"}
+                />
+              </label>
+            ))}
+            <button
+              type="button"
+              onClick={() =>
+                search({ q: input.q || "", saved: input.saved || "" }, smart)
+              }
+            >
+              {t("پاک کردن فیلترها", "Reset filters", "مسح الفلاتر")}
+            </button>
+          </div>
+          {input.genres && (
+            <button
+              className="genre-chip"
+              type="button"
+              onClick={() => patch("genres", "")}
+            >
+              <ExploreIcon name={picked?.key || "other"} />
+              {picked ? genreName(picked) : input.genres}
+              <PlayerIcon name="close" />
+            </button>
+          )}
+          {!input.q && !saved && !input.genres && (
+            <div className="hints">
+              {hints.map((v) => (
+                <button type="button" key={v} onClick={() => submit(v)}>
+                  {v}
+                </button>
+              ))}
+            </div>
+          )}
+          <small className="ai-note">
             {t(
-              "پاک کردن سابقهٔ جست‌وجو",
-              "Clear search history",
-              "مسح سجل البحث",
+              "با انتخاب «جست‌وجو» فقط متن درخواست به Gemini ارسال می‌شود.",
+              "Only your submitted query is sent to Gemini.",
+              "عند البحث يُرسل نص طلبك فقط إلى Gemini.",
             )}
-          </button>
+          </small>
+        </form>
+        {!input.q && !!terms.length && (
+          <div className="hints history-terms">
+            {terms.map((v) => (
+              <button key={v} onClick={() => submit(v)}>
+                {v}
+              </button>
+            ))}
+            <button
+              onClick={() => {
+                save([]);
+                localStorage.removeItem("terms");
+              }}
+            >
+              {t("پاک کردن سابقه", "Clear history", "مسح السجل")}
+            </button>
+          </div>
         )}
-      </div>
-      <Cards list={rows} grid />
-      {busy ? (
-        <Loading />
-      ) : more ? (
-        <button onClick={() => load(rows.length)}>
-          {t("بیشتر", "More", "المزيد")}
-        </button>
-      ) : (
-        !rows.length && (
-          <p>{t("نتیجه‌ای پیدا نشد.", "No matches", "لا توجد نتائج")}</p>
-        )
-      )}
-    </>
+        <div className="search-status" role="status" aria-live="polite">
+          {busy ? (
+            smart ? (
+              t(
+                "در حال بررسی درخواستت…",
+                "Understanding your query…",
+                "جارٍ تحليل طلبك…",
+              )
+            ) : (
+              t("در حال جست‌وجو…", "Searching…", "جارٍ البحث…")
+            )
+          ) : failure ? (
+            <button onClick={() => load(0)}>{failure} ↻</button>
+          ) : (
+            ranked && (
+              <>
+                <span>{alerts[mode] || t("نتایج", "Results", "النتائج")}</span>
+                <span>
+                  {rows.length.toLocaleString(lang)}{" "}
+                  {t("عنوان", "titles", "عمل")}
+                </span>
+              </>
+            )
+          )}
+        </div>
+        {rows.length === 1 ? (
+          <div className="home-shelf single-result">
+            <SoloCard item={rows[0]} />
+          </div>
+        ) : (
+          <Cards list={ranked ? rows.slice(0, shown) : rows} grid />
+        )}
+        {!busy &&
+          !failure &&
+          ((ranked ? shown < rows.length : more) ? (
+            <button
+              className="more-results"
+              onClick={() => (ranked ? show(shown + 24) : load(rows.length))}
+            >
+              {t("نمایش بیشتر", "Show more", "المزيد")}
+            </button>
+          ) : (
+            !rows.length && (
+              <p>
+                {t(
+                  "اثری با این مشخصات پیدا نشد.",
+                  "No matching titles.",
+                  "لم يتم العثور على نتائج.",
+                )}
+              </p>
+            )
+          ))}
+      </section>
+    </SiteLayout>
   );
 }
 function PlayerIcon({ name }: { name: string }) {
@@ -3129,7 +3471,7 @@ function Brand() {
       <span className="brand-icon">
         <PlayerIcon name="play" />
       </span>
-      Okima
+      <span className="wordmark">Okima</span>
     </span>
   );
 }
@@ -3149,7 +3491,88 @@ function Language() {
     </select>
   );
 }
-function Header() {
+type CatalogSearch = {
+  value: string;
+  edit: (value: string) => void;
+  submit: () => void;
+  busy: boolean;
+};
+function HeaderSearch({ catalog }: { catalog?: CatalogSearch }) {
+  const [compact, setCompact] = state(
+    () => matchMedia("(max-width: 369px)").matches,
+  );
+  effect(() => {
+    const screen = matchMedia("(max-width: 369px)");
+    const update = () => setCompact(screen.matches);
+    screen.addEventListener("change", update);
+    return () => screen.removeEventListener("change", update);
+  }, []);
+  const placeholder = compact
+    ? t("انیمه یا شخصیت…", "Anime or character…", "أنمي أو شخصية…")
+    : t(
+        "جست‌وجو در انیمه‌ها، شخصیت‌ها…",
+        "Search anime, characters…",
+        "ابحث عن أنمي أو شخصية…",
+      );
+  const field = useRef<HTMLInputElement>(null);
+  function send(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (catalog?.busy) return;
+    const term = field.current?.value.trim() || "";
+    field.current?.blur();
+    if (catalog) {
+      catalog.submit();
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return;
+    }
+    if (!term) {
+      go("/browse");
+      return;
+    }
+    try {
+      const raw = JSON.parse(localStorage.getItem("terms") || "[]");
+      const recent = Array.isArray(raw)
+        ? raw.filter((x) => typeof x === "string")
+        : [];
+      localStorage.setItem(
+        "terms",
+        JSON.stringify(Array.from(new Set([term, ...recent])).slice(0, 8)),
+      );
+    } catch {}
+    go("/browse?smart=1&q=" + encodeURIComponent(term));
+  }
+  return (
+    <form
+      className="quick"
+      dir={direction}
+      role="search"
+      aria-label={aiLabel}
+      onSubmit={send}
+    >
+      <input
+        type="search"
+        enterKeyHint="search"
+        name={catalog ? "q" : "term"}
+        ref={field}
+        value={catalog?.value}
+        onChange={(e) => catalog?.edit(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.currentTarget.value)
+            e.currentTarget.blur();
+        }}
+        autoComplete="off"
+        maxLength={320}
+        placeholder={placeholder}
+        aria-label={t("جست‌وجو در آرشیو", "Search library", "البحث في المكتبة")}
+        title={aiLabel + " · Gemini"}
+      />
+      <button type="submit" aria-label={aiLabel} disabled={catalog?.busy}>
+        <AccountIcon name="search" />
+      </button>
+    </form>
+  );
+}
+function Header({ catalog }: { catalog?: CatalogSearch }) {
   const [alerts] = useLoad(page === "alerts" ? "" : "alerts");
   const current =
     page === "browse" && params.has("saved")
@@ -3162,7 +3585,7 @@ function Header() {
     news = t("اعلان‌ها", "Alerts", "إشعارات");
   return (
     <header className="site-head" dir="ltr">
-      <a href="/">
+      <a href="/" aria-label="Okima" className="home-link">
         <Brand />
       </a>
       <nav>
@@ -3184,30 +3607,7 @@ function Header() {
           </a>
         ))}
       </nav>
-      <form
-        className="quick"
-        dir={direction}
-        role="search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          go(
-            "/browse?q=" +
-              encodeURIComponent(
-                String(new FormData(e.currentTarget).get("term") || "").trim(),
-              ),
-          );
-        }}
-      >
-        <button aria-label={search}>
-          <AccountIcon name="search" />
-        </button>
-        <input
-          type="search"
-          name="term"
-          aria-label={search}
-          placeholder={t("جست‌وجوی انیمه…", "Search anime…", "ابحث عن أنمي…")}
-        />
-      </form>
+      <HeaderSearch catalog={catalog} />
       <a
         href="/alerts"
         className={"bell-link" + (alerts?.length ? " dot" : "")}
@@ -3274,29 +3674,39 @@ function Welcome({ pending = false }) {
     </main>
   );
 }
+function SiteLayout({
+  children,
+  catalog,
+}: {
+  children: React.ReactNode;
+  catalog?: CatalogSearch;
+}) {
+  return (
+    <>
+      <Header catalog={catalog} />
+      <main>{children}</main>
+      <aside id="notice" role="status" />
+    </>
+  );
+}
 function App() {
   const [user] = useLoad("me");
   if (!user || user.failure) return <Loading v={user} />;
   if (user.pending || !user.email) return <Welcome pending={user.pending} />;
   me = user;
+  if (page === "browse") return <Catalog />;
   return (
-    <>
-      <Header />
-      <main>
-        {page === "account" ? (
-          <Account />
-        ) : page === "browse" ? (
-          <Catalog />
-        ) : page === "alerts" || page === "history" ? (
-          <History alerts={page === "alerts"} />
-        ) : ["anime", "watch"].includes(page) ? (
-          <Details />
-        ) : (
-          <Home />
-        )}
-      </main>
-      <aside id="notice" role="status" />
-    </>
+    <SiteLayout>
+      {page === "account" ? (
+        <Account />
+      ) : page === "alerts" || page === "history" ? (
+        <History alerts={page === "alerts"} />
+      ) : ["anime", "watch"].includes(page) ? (
+        <Details />
+      ) : (
+        <Home />
+      )}
+    </SiteLayout>
   );
 }
 function AdminPage() {

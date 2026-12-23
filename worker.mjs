@@ -1,3 +1,4 @@
+import { genreIndex, discover } from "./discovery.mjs";
 import { ownerAction, isOwner } from "./admin-auth.mjs";
 import { art } from "./anime.mjs";
 import { enrich } from "./metadata.mjs";
@@ -218,7 +219,7 @@ async function route(req, env) {
   if (!uid) return json({}, 401);
   if (p.startsWith("/api/play/")) return stream(req, env, db, key, p);
   if (p.startsWith("/api/image/")) {
-    if (p.split("/").pop().startsWith("avatar:")) return json({},404);
+    if (p.split("/").pop().startsWith("avatar:")) return json({}, 404);
     const img = await db.one(
       "SELECT * FROM images WHERE id=?",
       p.split("/").pop(),
@@ -247,22 +248,64 @@ async function route(req, env) {
     const imageId = "avatar:" + uid;
     if (!post) {
       const img = await db.one("SELECT bytes FROM images WHERE id=?", imageId);
-      return img ? new Response(new Uint8Array(img.bytes), {headers:{"Content-Type":"image/jpeg","Cache-Control":"private,no-store","X-Content-Type-Options":"nosniff"}}) : json({},404);
+      return img
+        ? new Response(new Uint8Array(img.bytes), {
+            headers: {
+              "Content-Type": "image/jpeg",
+              "Cache-Control": "private,no-store",
+              "X-Content-Type-Options": "nosniff",
+            },
+          })
+        : json({}, 404);
     }
-    const profile = JSON.parse((await db.one("SELECT data FROM profile WHERE id=?",uid))?.data || "{}");
+    const profile = JSON.parse(
+      (await db.one("SELECT data FROM profile WHERE id=?", uid))?.data || "{}",
+    );
     if (req.headers.get("Content-Type") === "application/json") {
-      const body = await req.json().catch(()=>null);
-      if (body?.remove !== true) return json({},400);
+      const body = await req.json().catch(() => null);
+      if (body?.remove !== true) return json({}, 400);
       delete profile.avatar;
-      await db.batch([db.stmt("DELETE FROM images WHERE id=?",imageId),db.stmt("INSERT OR REPLACE INTO profile VALUES(?,?)",uid,JSON.stringify(profile))]);
+      await db.batch([
+        db.stmt("DELETE FROM images WHERE id=?", imageId),
+        db.stmt(
+          "INSERT OR REPLACE INTO profile VALUES(?,?)",
+          uid,
+          JSON.stringify(profile),
+        ),
+      ]);
     } else {
-      if(req.headers.get("Content-Type") !== "image/jpeg" || Number(req.headers.get("Content-Length")) > 250000) return json({},400);
-      const bytes=await req.arrayBuffer(), a=new Uint8Array(bytes);
-      if(a.length<4 || a.length>250000 || a[0]!==255 || a[1]!==216 || a[a.length-2]!==255 || a[a.length-1]!==217) return json({},400);
-      profile.avatar="/api/avatar";
-      await db.batch([db.stmt("INSERT OR REPLACE INTO images VALUES(?,?,?)",imageId,"image/jpeg",bytes),db.stmt("INSERT OR REPLACE INTO profile VALUES(?,?)",uid,JSON.stringify(profile))]);
+      if (
+        req.headers.get("Content-Type") !== "image/jpeg" ||
+        Number(req.headers.get("Content-Length")) > 250000
+      )
+        return json({}, 400);
+      const bytes = await req.arrayBuffer(),
+        a = new Uint8Array(bytes);
+      if (
+        a.length < 4 ||
+        a.length > 250000 ||
+        a[0] !== 255 ||
+        a[1] !== 216 ||
+        a[a.length - 2] !== 255 ||
+        a[a.length - 1] !== 217
+      )
+        return json({}, 400);
+      profile.avatar = "/api/avatar";
+      await db.batch([
+        db.stmt(
+          "INSERT OR REPLACE INTO images VALUES(?,?,?)",
+          imageId,
+          "image/jpeg",
+          bytes,
+        ),
+        db.stmt(
+          "INSERT OR REPLACE INTO profile VALUES(?,?)",
+          uid,
+          JSON.stringify(profile),
+        ),
+      ]);
     }
-    return json({ok:true});
+    return json({ ok: true });
   }
   if (p === "/api/admin/image" && post) {
     const mime = req.headers.get("Content-Type"),
@@ -336,14 +379,17 @@ async function route(req, env) {
           ),
         ),
       );
-      if (b.action === "remove") await db.run("DELETE FROM images WHERE id=?", "avatar:"+uid);
+      if (b.action === "remove")
+        await db.run("DELETE FROM images WHERE id=?", "avatar:" + uid);
       return ok();
     }
-    const previous = JSON.parse((await db.one("SELECT data FROM profile WHERE id=?",uid))?.data || "{}");
+    const previous = JSON.parse(
+      (await db.one("SELECT data FROM profile WHERE id=?", uid))?.data || "{}",
+    );
     await db.run(
       "INSERT OR REPLACE INTO profile VALUES(?,?)",
       uid,
-      JSON.stringify({...previous,...b}),
+      JSON.stringify({ ...previous, ...b }),
     );
     return ok();
   }
@@ -369,19 +415,42 @@ async function route(req, env) {
   }
   const fields = "s.id,s.name,s.meta,s.updated,s.hidden,s.featured";
   const offset = Math.min(100000, Math.max(0, parseInt(q.offset) || 0));
-  if (p === "/api/list" || p === "/api/admin/list") {
-    const cond = management
-        ? ["1"]
-        : [
-            "s.hidden=0 AND EXISTS(SELECT 1 FROM media WHERE show=s.id AND kind='video' AND active=1)",
-          ],
+  const visible =
+    "s.hidden=0 AND EXISTS(SELECT 1 FROM media WHERE show=s.id AND kind='video' AND active=1)";
+  if (p === "/api/genres" && !post) return json(await genreIndex(db, visible));
+  const discovery = p === "/api/search" && post;
+  if (p === "/api/list" || p === "/api/admin/list" || discovery) {
+    const q = discovery
+      ? Object.fromEntries(
+          [
+            "q",
+            "movie",
+            "genres",
+            "status",
+            "year",
+            "saved",
+            "lang",
+            "quality",
+            "collection",
+            "sort",
+          ]
+            .filter((k) => typeof b[k] === "string")
+            .map((k) => [k, b[k].trim()]),
+        )
+      : Object.fromEntries(url.searchParams);
+    if (
+      discovery &&
+      (Object.values(q).some((x) => x.length > 320) || (!q.q && !q.genres))
+    )
+      return json({}, 400);
+    const cond = management ? ["1"] : [visible],
       args = [uid];
     if (q.saved) cond.push("f.uid IS NOT NULL");
     if (q.featured) cond.push("s.featured>0");
     if (q.draft) cond.push("s.hidden=1");
     if (q.movie)
       cond.push("json_extract(meta,'$.movie')=" + (q.movie === "1" ? 1 : 0));
-    if (q.q) {
+    if (q.q && !discovery) {
       cond.push(
         "instr(replace(replace(replace(replace(replace(lower(s.name||s.meta),' ',''),'-',''),'ي','ی'),'ك','ک'),'‌',''),?)>0",
       );
@@ -395,7 +464,7 @@ async function route(req, env) {
       cond.push("CAST(json_extract(meta,'$.year') AS TEXT)=?");
       args.push(norm(q.year));
     }
-    for (const k of ["genres", "collection"])
+    for (const k of discovery ? ["collection"] : ["genres", "collection"])
       if (q[k]) {
         cond.push(
           "instr(lower(CAST(json_extract(meta,'$." +
@@ -413,13 +482,44 @@ async function route(req, env) {
           q[k].replace(/[۰-۹٠-٩]/g, (c) => String(c.charCodeAt(0) % 16)),
         );
       }
-    const sort =
-      {
-        score: "json_extract(meta,'$.score') DESC",
-        name: "s.name COLLATE NOCASE",
-        popular: "views DESC",
-        latest: "last DESC",
-      }[q.sort] || "s.featured DESC,s.updated DESC";
+    const sorts = {
+      score: "json_extract(meta,'$.score') DESC",
+      name: "s.name COLLATE NOCASE",
+      popular: "views DESC",
+      latest: "last DESC",
+    };
+    const sort = Object.hasOwn(sorts, q.sort)
+      ? sorts[q.sort]
+      : discovery
+        ? "last DESC"
+        : "s.featured DESC,s.updated DESC";
+    if (discovery) {
+      const query = q.q || "",
+        smart = b.smart === true && !!query;
+      const sql =
+        "SELECT s.id,s.name,s.meta,(SELECT max(added) FROM media WHERE show=s.id AND active=1 AND kind='video') last," +
+        (q.sort === "popular"
+          ? "(SELECT count(*) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id) views,"
+          : "") +
+        "(SELECT h.pos/max(h.duration,1) FROM history h JOIN media m ON m.id=h.media WHERE m.show=s.id AND h.uid=? ORDER BY stamp DESC LIMIT 1) progress FROM shows s LEFT JOIN fav f ON f.show=s.id AND f.uid=? WHERE " +
+        cond.join(" AND ") +
+        " ORDER BY " +
+        sort +
+        ",s.id";
+      return json(
+        await discover({
+          db,
+          env,
+          uid,
+          query,
+          smart,
+          cacheId: smart ? await digest(JSON.stringify([uid, query])) : "",
+          filter: q,
+          sql,
+          args: [uid, ...args],
+        }),
+      );
+    }
     const rows = await db.all(
       `SELECT ${fields},f.since,(SELECT max(added) FROM media WHERE show=s.id AND active=1 AND kind='video') last,
  (SELECT count(*) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id) views,
