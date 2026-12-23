@@ -3467,11 +3467,52 @@ function Admin() {
 }
 function Brand() {
   return (
-    <span className="logo" dir="ltr">
-      <span className="brand-icon">
-        <PlayerIcon name="play" />
-      </span>
-      <span className="wordmark">Okima</span>
+    <span className="logo" dir="ltr" role="img" aria-label="Okima">
+      <svg
+        className="brand-icon"
+        viewBox="0 0 1254 1254"
+        aria-hidden="true"
+        fill="#ff122f"
+      >
+        <path
+          fillRule="evenodd"
+          d="
+          M65 749 Q55 470 272 284 Q297 120 350 30 Q360 10 374 27 Q425 83 470 181
+          Q626 135 782 182 Q833 79 883 26 Q897 12 906 31 Q957 136 981 286
+          Q1225 501 1110 795 Q1122 579 969 440 Q957 495 931 537 L1034 649
+          Q947 648 899 694 Q942 703 983 726 Q745 763 676 920 Q634 955 613 958
+          Q593 955 552 920 Q475 763 266 726 Q305 702 348 694 Q293 649 214 649
+          L320 537 Q292 494 279 433 Q113 563 65 749 Z
+          M510 251 Q626 214 744 251 L692 345 Q626 332 560 345 Z
+          M352 177 Q303 334 334 511 Q377 384 465 419 Q425 301 352 177 Z
+          M899 177 Q950 334 913 511 Q861 386 783 419 Q832 288 899 177 Z
+          M370 573 C467 669 511 600 574 763 C493 667 449 780 370 573 Z
+          M875 573 C776 669 727 600 665 763 C746 667 795 780 875 573 Z
+        "
+        />
+        <path
+          d="
+          M244 501 C70 903 540 1205 738 972 Q685 979 647 1001
+          Q820 804 1015 853 Q924 890 883 947 Q1075 929 1190 773
+          C1146 1098 831 1295 535 1236 C74 1144 -57 765 244 501 Z
+        "
+        />
+      </svg>
+      <svg
+        className="wordmark"
+        viewBox="0 0 172 44"
+        aria-hidden="true"
+        fill="currentColor"
+      >
+        <g transform="translate(6 0) skewX(-8)" fillRule="evenodd">
+          <path d="M20 4C8.6 4 0 12.4 0 23.5S8.6 43 20 43 40 34.6 40 23.5 31.4 4 20 4ZM20 13C26.1 13 30 17.5 30 23.5S26.1 34 20 34 10 29.5 10 23.5 13.9 13 20 13Z" />
+          <path d="M43 3H52.5V24L61.8 14H73L61 26.6 73 42H61.4L52.5 30V42H43Z" />
+          <path d="M75 14H84.5V42H75Z" />
+          <path fill="#ff1231" d="M75 2H86L83.5 10.5H73Z" />
+          <path d="M89 14H98V17.2C102 11.8 111 11.8 114.5 17.7 120 10.5 135 11.2 135 24.3V42H125.5V26C125.5 19.6 116.7 19.8 116.7 26.5V42H107.3V26C107.3 19.6 98.5 19.8 98.5 26.5V42H89Z" />
+          <path d="M158.8 14H168V42H158.8V39.1C151.5 47.1 137.7 42.1 137.7 28S151.5 8.8 158.8 16.9ZM153 21.5C144.8 21.5 144.8 34.5 153 34.5S161.2 21.5 153 21.5Z" />
+        </g>
+      </svg>
     </span>
   );
 }
@@ -3498,23 +3539,27 @@ type CatalogSearch = {
   busy: boolean;
 };
 function HeaderSearch({ catalog }: { catalog?: CatalogSearch }) {
-  const [compact, setCompact] = state(
-    () => matchMedia("(max-width: 369px)").matches,
-  );
-  effect(() => {
-    const screen = matchMedia("(max-width: 369px)");
-    const update = () => setCompact(screen.matches);
-    screen.addEventListener("change", update);
-    return () => screen.removeEventListener("change", update);
-  }, []);
-  const placeholder = compact
-    ? t("انیمه یا شخصیت…", "Anime or character…", "أنمي أو شخصية…")
-    : t(
-        "جست‌وجو در انیمه‌ها، شخصیت‌ها…",
-        "Search anime, characters…",
-        "ابحث عن أنمي أو شخصية…",
-      );
   const field = useRef<HTMLInputElement>(null);
+  const [room, setRoom] = state(0);
+  effect(() => {
+    const input = field.current;
+    if (!input) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      setRoom(width >= 220 ? 2 : width >= 125 ? 1 : 0);
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, []);
+  const placeholder = [
+    t("جست‌وجو…", "Search…", "بحث…"),
+    t("انیمه یا شخصیت…", "Anime or character…", "أنمي أو شخصية…"),
+    t(
+      "جست‌وجو در انیمه‌ها، شخصیت‌ها…",
+      "Search anime, characters…",
+      "ابحث عن أنمي أو شخصية…",
+    ),
+  ][room];
   function send(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (catalog?.busy) return;
