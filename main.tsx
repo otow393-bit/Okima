@@ -42,6 +42,8 @@ async function api(route: string, body?: any) {
   );
   if (r.status === 503 && route === "admin/translate")
     throw Error("برای ترجمه، ابتدا Workers AI را در کلادفلر فعال کن.");
+  if (r.status === 403 && route === "admin/user")
+    throw Error("اجازهٔ تغییر این حساب را نداری.");
   if (r.status === 413 && route === "admin/image")
     throw Error("حجم تصویر باید حداکثر ۱٫۲ مگابایت باشد.");
   if (!r.ok)
@@ -94,7 +96,7 @@ const line = (v: Row) =>
   [
     v.year,
     v.studio,
-    v.score ? "★ " + v.score : "",
+    v.score ? "★ " + v.score / 10 : "",
     Array.isArray(v.genres)
       ? v.genres.join(lang === "en" ? ", " : "، ")
       : String(v.genres || v.info || ""),
@@ -112,7 +114,7 @@ function Art({ src, hero = false }: any) {
       onError={() => set(src)}
     />
   ) : (
-    <div className={hero ? "wide blank" : "poster blank"}>O</div>
+    <div className={hero ? "wide blank" : "poster blank"} aria-hidden="true" />
   );
 }
 function Cards({ list, grid = false }: any) {
@@ -128,7 +130,7 @@ function Cards({ list, grid = false }: any) {
             {s.movie
               ? t("فیلم", "Movie", "فيلم")
               : t("سریال", "Series", "مسلسل")}{" "}
-            {s.score ? " · ★ " + s.score : ""}
+            {s.score ? " · ★ " + Number((s.score / 10).toFixed(1)) : ""}
           </small>
         </a>
       ))}
@@ -170,11 +172,46 @@ function History({ alerts = false, short = false }) {
     <p>{t("هنوز موردی ثبت نشده است.", "Nothing here yet", "لا توجد نتائج")}</p>
   );
 }
-function HomeResume({catalog}:{catalog:Row[]}) {
-  const [rows]=useLoad("history");
-  const list=Array.isArray(rows)?rows.filter((x:Row)=>x.duration>0&&x.pos/x.duration<.96):[];
-  if(!list.length)return null;
-  return <section className="home-shelf"><h2>{t("ادامه تماشا","Continue watching","متابعة المشاهدة")}</h2><div className="home-resume-grid">{list.map((x:Row,i:number)=>{const show=catalog.find(r=>r.id===x.show);return <a className="home-resume" key={i} href={"/watch/"+x.show+"/"+x.media}><div className="home-resume-art"><Art hero src={show?.banner||x.cover||show?.cover}/><span><PlayerIcon name="play"/></span></div><div className="home-resume-copy"><strong dir="auto">{x.title|| (show?title(show):"")}</strong><small>{t("فصل","Season","الموسم")} {x.season} · {t("قسمت","Episode","الحلقة")} {x.ep}</small><progress max={x.duration} value={x.pos}/></div></a>})}</div></section>;
+function HomeResume({ catalog }: { catalog: Row[] }) {
+  const [rows] = useLoad("history");
+  const list = Array.isArray(rows)
+    ? rows.filter((x: Row) => x.duration > 0 && x.pos / x.duration < 0.96)
+    : [];
+  if (!list.length) return null;
+  return (
+    <section className="home-shelf">
+      <h2>{t("ادامهٔ تماشا", "Continue watching", "متابعة المشاهدة")}</h2>
+      <div className="home-resume-grid">
+        {list.map((x: Row, i: number) => {
+          const show = catalog.find((r) => r.id === x.show);
+          return (
+            <a
+              className="home-resume"
+              key={i}
+              href={"/watch/" + x.show + "/" + x.media}
+            >
+              <div className="home-resume-art">
+                <Art hero src={show?.banner || x.cover || show?.cover} />
+                <span>
+                  <PlayerIcon name="play" />
+                </span>
+              </div>
+              <div className="home-resume-copy">
+                <strong dir="auto">
+                  {x.title || (show ? title(show) : "")}
+                </strong>
+                <small>
+                  {t("فصل", "Season", "الموسم")} {x.season} ·{" "}
+                  {t("قسمت", "Episode", "الحلقة")} {x.ep}
+                </small>
+                <progress max={x.duration} value={x.pos} />
+              </div>
+            </a>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 function Home() {
   const [rows] = useLoad("list"),
@@ -200,26 +237,61 @@ function Home() {
   return (
     <div className="home-page">
       <section className="hero home-feature">
-        <div className="home-art"><Art hero src={v.banner || v.cover} /></div>
+        <div className="home-art">
+          <Art hero src={v.banner || v.cover} />
+        </div>
         <div className="home-copy">
-          <span className="home-kicker">{t("پیشنهاد اوکیما", "Featured", "مختارات أوكيما")}</span>
+          <span className="home-kicker">
+            {t("پیشنهاد اوکیما", "Featured", "مختارات أوكيما")}
+          </span>
           <h1 dir="auto">{title(v)}</h1>
-          <div className="home-meta">{v.year && <span>{v.year}</span>}{v.score && <span>★ {v.score}</span>}<span>{v.movie ? t("فیلم","Movie","فيلم") : t("سریال","Series","مسلسل")}</span></div>
+          <div className="home-meta">
+            {v.year && <span>{v.year}</span>}
+            {!!v.score && <span>★ {v.score / 10}</span>}
+            <span>
+              {v.movie
+                ? t("فیلم", "Movie", "فيلم")
+                : t("سریال", "Series", "مسلسل")}
+            </span>
+          </div>
           <p dir="auto">{v.desc}</p>
-          <a className="primary home-watch" href={"/anime/" + v.id}><PlayerIcon name="play"/>{t("مشاهده اثر", "Watch now", "شاهد الآن")}</a>
-          {pool.length > 1 && <div className="dots">{pool.map((_:any,j:number)=><button aria-label={"slide " + (j+1)} aria-pressed={j===i} key={j} onClick={()=>slide(j)} className={j===i?"active":""}/>)}</div>}
+          <a className="primary home-watch" href={"/anime/" + v.id}>
+            <PlayerIcon name="play" />
+            {t("مشاهدهٔ اثر", "Watch now", "شاهد الآن")}
+          </a>
+          {pool.length > 1 && (
+            <div className="dots">
+              {pool.map((_: any, j: number) => (
+                <button
+                  aria-label={t("اسلاید ", "Slide ", "شريحة ") + (j + 1)}
+                  aria-pressed={j === i}
+                  key={j}
+                  onClick={() => slide(j)}
+                  className={j === i ? "active" : ""}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </section>
-      <HomeResume catalog={rows}/>
+      <HomeResume catalog={rows} />
       {[
         [t("تازه‌ها", "Latest", "الأحدث"), recent],
         [t("محبوب‌ترین‌ها", "Popular", "الأكثر مشاهدة"), popular],
         [t("فیلم‌های سینمایی", "Movies", "أفلام"), movies],
         [t("سریال‌ها", "Series", "مسلسلات"), series],
-      ].map(([label,list])=>Array.isArray(list)&&list.length>0&&<section className="home-shelf" key={label}><h2>{label}</h2><Cards list={list}/></section>)}
+      ].map(
+        ([label, list]) =>
+          Array.isArray(list) &&
+          list.length > 0 && (
+            <section className="home-shelf" key={label}>
+              <h2>{label}</h2>
+              <Cards list={list} />
+            </section>
+          ),
+      )}
     </div>
   );
-
 }
 const statuses = {
   FINISHED: t("پایان‌یافته", "Finished", "مكتمل"),
@@ -384,17 +456,78 @@ function Catalog() {
     </>
   );
 }
-function PlayerIcon({name}:{name:string}){const paths:Record<string,string>={play:"M8 5l12 7-12 7Z",pause:"M9 5v14M15 5v14",back:"M8 3 3 8l5 4M3 8h9a8 8 0 1 1-7 12",forward:"m16 3 5 5-5 4m5-4h-9a8 8 0 1 0 7 12",full:"M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5",volume:"M3 9h4l5-4v14l-5-4H3Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14",mute:"M3 9h4l5-4v14l-5-4H3Zm13 0 6 6m0-6-6 6",upload:"M3 7h7l2 2h9v11H3ZM12 12v6m-3-3h6"};return <svg viewBox="0 0 24 24" fill={name==="play"?"currentColor":"none"} stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/>{(name==="back"||name==="forward")&&<text x="12" y="17" textAnchor="middle" fontSize="7" stroke="none" fill="currentColor">10</text>}</svg>}
-function decodeSubtitle(buffer:ArrayBuffer, encoding="auto"):string {
-  const b=new Uint8Array(buffer);
-  if(encoding!=="auto") return new TextDecoder(encoding).decode(b);
-  if(b[0]===255&&b[1]===254) return new TextDecoder("utf-16le").decode(b);
-  if(b[0]===254&&b[1]===255) return new TextDecoder("utf-16be").decode(b);
-  let even=0,odd=0; const n=Math.min(b.length,4096);
-  for(let i=0;i<n;i++) if(b[i]===0) {if(i%2)odd++;else even++;}
-  if(odd>n/8&&odd>even*3) return new TextDecoder("utf-16le").decode(b);
-  if(even>n/8&&even>odd*3) return new TextDecoder("utf-16be").decode(b);
-  try{return new TextDecoder("utf-8",{fatal:true}).decode(b);}catch{}
+function PlayerIcon({ name }: { name: string }) {
+  const paths: Record<string, string> = {
+    gear: "M9 4l.5-2h5l.5 2 2 1.2 2.1-.6 2.5 4.2-1.6 1.5v3.4l1.6 1.5-2.5 4.2-2.1-.6-2 1.2-.5 2h-5L9 20l-2-1.2-2.1.6-2.5-4.2L4 13.7v-3.4L2.4 8.8l2.5-4.2 2.1.6ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
+    quality: "M3 5h18v13H3zM8 21h8",
+    cc: "M2 5h20v14H2ZM10 10a2.5 2.5 0 1 0 0 4m8-4a2.5 2.5 0 1 0 0 4",
+    pip: "M3 18V4h18v5M10 11h12v9H10Z",
+    cast: "M3 9V4h18v15h-6M2 12a9 9 0 0 1 9 9M2 16a5 5 0 0 1 5 5M2 20h1",
+    speed: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 6v6l4 2",
+    check: "m4 12 5 5 11-11",
+    plus: "M12 4v16M4 12h16",
+    close: "M5 5l14 14M19 5 5 19",
+    film: "M3 4h18v16H3ZM7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4M7 12h10",
+    download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
+    share:
+      "M9 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM21 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM9 11l6-4M9 13l6 4",
+    play: "M6 4l14 8-14 8Z",
+    pause: "M7 4h2v16H7zM15 4h2v16h-2z",
+    back: "M8 3 3 8l5 4M3 8h9a8 8 0 1 1-7 12",
+    forward: "m16 3 5 5-5 4m5-4h-9a8 8 0 1 0 7 12",
+    full: "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5",
+    volume: "M3 9h4l5-4v14l-5-4H3Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14",
+    mute: "M3 9h4l5-4v14l-5-4H3Zm13 0 6 6m0-6-6 6",
+    upload: "M3 7h7l2 2h9v11H3ZM12 12v6m-3-3h6",
+  };
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill={["play", "pause"].includes(name) ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+      {(name === "back" || name === "forward") && (
+        <text
+          x="12"
+          y="17"
+          textAnchor="middle"
+          fontSize="7"
+          stroke="none"
+          fill="currentColor"
+        >
+          10
+        </text>
+      )}
+    </svg>
+  );
+}
+function decodeSubtitle(buffer: ArrayBuffer, encoding = "auto"): string {
+  const b = new Uint8Array(buffer);
+  if (encoding !== "auto") return new TextDecoder(encoding).decode(b);
+  if (b[0] === 255 && b[1] === 254)
+    return new TextDecoder("utf-16le").decode(b);
+  if (b[0] === 254 && b[1] === 255)
+    return new TextDecoder("utf-16be").decode(b);
+  let even = 0,
+    odd = 0;
+  const n = Math.min(b.length, 4096);
+  for (let i = 0; i < n; i++)
+    if (b[i] === 0) {
+      if (i % 2) odd++;
+      else even++;
+    }
+  if (odd > n / 8 && odd > even * 3)
+    return new TextDecoder("utf-16le").decode(b);
+  if (even > n / 8 && even > odd * 3)
+    return new TextDecoder("utf-16be").decode(b);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(b);
+  } catch {}
   return new TextDecoder("windows-1256").decode(b);
 }
 function Watch({ s, m, list }: any) {
@@ -402,26 +535,125 @@ function Watch({ s, m, list }: any) {
     [failed, fail] = state(false),
     [attempt, retry] = state(0),
     [engine, engineSet] = state<Hls | null>(null),
-    [time, seek] = state(0), [duration, setDuration] = state(0), [playing, setPlaying] = state(false),
-    [cues, setCues] = state<{start:number;end:number;text:string}[]>([]), [offset,setOffset]=state(0), [font,setFont]=state(22), [color,setColor]=state("#ffffff"), [position,setPosition]=state(12), [subName,setSubName]=state(""), [subOpen,setSubOpen]=state(false), [rate,setRate]=state(1), [muted,setMuted]=state(false);
-  const stage=useRef<HTMLDivElement>(null), tap=useRef({at:0,side:0});
-  const jump=(n:number)=>{const v=ref.current; if(v) v.currentTime=Math.max(0,Math.min(v.duration||Infinity,v.currentTime+n));};
-  const toggle=()=>{const v=ref.current; if(v) {if(v.paused) v.play().catch(()=>{}); else v.pause();}};
-  const clock=(n:number)=>Number.isFinite(n)?`${Math.floor(n/60)}:${String(Math.floor(n%60)).padStart(2,"0")}`:"0:00";
-  const [subEncoding,setSubEncoding]=state("auto"), subFile=useRef<File|null>(null);
-  async function loadSub(file:File, encoding=subEncoding){
-    if(file.size>5*1024*1024){toast("حجم زیرنویس بیش از ۵ مگابایت است");return;}
-    const raw=decodeSubtitle(await file.arrayBuffer(),encoding).replace(/^\uFEFF/,"").replace(/\r/g,"");
-    const sec=(v:string)=>v.trim().replace(",",".").split(":").reduce((a,b)=>a*60+Number(b),0);
-    const out:{start:number;end:number;text:string}[]=[];
-    if(/\.ass$/i.test(file.name)){
-      let fields:string[]=[]; let events=false;
-      for(const line of raw.split("\n")) {if(line.startsWith("[")) events=/^\[Events\]/i.test(line); if(!events)continue;
-        if(/^Format:/i.test(line)) fields=line.slice(7).split(",").map(x=>x.trim().toLowerCase());
-        if(/^Dialogue:/i.test(line)&&fields.length){const parts=line.slice(9).split(","); const ti=fields.indexOf("text"), si=fields.indexOf("start"), ei=fields.indexOf("end"); if(ti<0||si<0||ei<0)continue; out.push({start:sec(parts[si]||""),end:sec(parts[ei]||""),text:parts.slice(ti).join(",").replace(/\{[^}]*\}/g,"").replace(/\\[Nn]/g,"\n")});}
+    [time, seek] = state(0),
+    [duration, setDuration] = state(0),
+    [playing, setPlaying] = state(false),
+    [cues, setCues] = state<{ start: number; end: number; text: string }[]>([]),
+    [offset, setOffset] = state(0),
+    [font, setFont] = state(22),
+    [color, setColor] = state("#ffffff"),
+    [position, setPosition] = state(12),
+    [subName, setSubName] = state(""),
+    [rate, setRate] = state(1),
+    [muted, setMuted] = state(false);
+  const stage = useRef<HTMLDivElement>(null),
+    tap = useRef({ at: 0, side: 0 });
+  const jump = (n: number) => {
+    const v = ref.current;
+    if (v)
+      v.currentTime = Math.max(
+        0,
+        Math.min(v.duration || Infinity, v.currentTime + n),
+      );
+  };
+  const toggle = () => {
+    const v = ref.current;
+    if (v) {
+      if (v.paused)
+        v.play().catch(() =>
+          message(t("پخش انجام نشد.", "Unable to play.", "تعذر التشغيل.")),
+        );
+      else v.pause();
+    }
+  };
+  const [subEncoding, setSubEncoding] = state("auto"),
+    subFile = useRef<File | null>(null);
+  async function loadSub(file: File, encoding = subEncoding) {
+    if (file.size > 5 * 1024 * 1024) {
+      message(
+        t(
+          "حداکثر حجم زیرنویس ۵ مگابایت است.",
+          "Maximum subtitle size is 5 MB.",
+          "الحجم الأقصى للترجمة ٥ ميغابايت.",
+        ),
+      );
+      return;
+    }
+    const raw = decodeSubtitle(await file.arrayBuffer(), encoding)
+      .replace(/^\uFEFF/, "")
+      .replace(/\r/g, "");
+    const sec = (v: string) =>
+      v
+        .trim()
+        .replace(",", ".")
+        .split(":")
+        .reduce((a, b) => a * 60 + Number(b), 0);
+    const out: { start: number; end: number; text: string }[] = [];
+    if (/\.ass$/i.test(file.name)) {
+      let fields: string[] = [];
+      let events = false;
+      for (const line of raw.split("\n")) {
+        if (line.startsWith("[")) events = /^\[Events\]/i.test(line);
+        if (!events) continue;
+        if (/^Format:/i.test(line))
+          fields = line
+            .slice(7)
+            .split(",")
+            .map((x) => x.trim().toLowerCase());
+        if (/^Dialogue:/i.test(line) && fields.length) {
+          const parts = line.slice(9).split(",");
+          const ti = fields.indexOf("text"),
+            si = fields.indexOf("start"),
+            ei = fields.indexOf("end");
+          if (ti < 0 || si < 0 || ei < 0) continue;
+          out.push({
+            start: sec(parts[si] || ""),
+            end: sec(parts[ei] || ""),
+            text: parts
+              .slice(ti)
+              .join(",")
+              .replace(/\{[^}]*\}/g, "")
+              .replace(/\\[Nn]/g, "\n"),
+          });
+        }
       }
-    }else for(const block of raw.split(/\n\s*\n/)){const lines=block.split("\n"), i=lines.findIndex(x=>x.includes("-->")); if(i<0)continue; const [a,b]=lines[i].split("-->");out.push({start:sec(a),end:sec(b.trim().split(/\s+/)[0]),text:lines.slice(i+1).join("\n").replace(/<[^>]*>/g,"")});}
-    const valid=out.filter(x=>Number.isFinite(x.start)&&Number.isFinite(x.end)&&x.end>x.start); if(!valid.length){toast("زیرنویس قابل خواندن نیست");return;} subFile.current=file;setCues(valid);setSubName(file.name); if(ref.current) for(const tr of Array.from(ref.current.textTracks))tr.mode="disabled";
+    } else
+      for (const block of raw.split(/\n\s*\n/)) {
+        const lines = block.split("\n"),
+          i = lines.findIndex((x) => x.includes("-->"));
+        if (i < 0) continue;
+        const [a, b] = lines[i].split("-->");
+        out.push({
+          start: sec(a),
+          end: sec(b.trim().split(/\s+/)[0]),
+          text: lines
+            .slice(i + 1)
+            .join("\n")
+            .replace(/<[^>]*>/g, ""),
+        });
+      }
+    const valid = out
+      .map((x) => ({ ...x, text: x.text.trim() }))
+      .filter(
+        (x) =>
+          Number.isFinite(x.start) && Number.isFinite(x.end) && x.end > x.start,
+      );
+    if (!valid.length) {
+      message(
+        t(
+          "زیرنویس قابل خواندن نیست.",
+          "Invalid subtitles.",
+          "ملف الترجمة غير صالح.",
+        ),
+      );
+      return;
+    }
+    subFile.current = file;
+    setCues(valid);
+    enable(true);
+    setSubName(file.name);
+    if (ref.current)
+      for (const tr of Array.from(ref.current.textTracks)) tr.mode = "disabled";
   }
   const ep = list.filter((x: Row) => x.ep === m.ep && x.season === m.season),
     firstNext = list.find(
@@ -434,12 +666,6 @@ function Watch({ s, m, list }: any) {
           x.ep === firstNext?.ep &&
           x.version === m.version,
       ) || firstNext;
-  const [downloadOpen,setDownloadOpen]=state(false), [downloadBusy,setDownloadBusy]=state(false);
-  const downloadable=ep.filter((x:Row)=>/\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name||""));
-  async function downloadVideo(x:Row){
-    setDownloadBusy(true);
-    try {const {url}=await api("ticket",{id:x.id}); const a=document.createElement("a"); a.href=url+"?download=1"; a.download=""; document.body.appendChild(a); a.click(); a.remove();} catch {toast("دریافت لینک دانلود ناموفق بود");} finally {setDownloadBusy(false);}
-  }
   const link = (x: Row) => "/watch/" + s.id + "/" + x.id;
   const marks = s.marks.find(
     (x: Row) => x.season === m.season && x.ep === m.ep,
@@ -468,8 +694,12 @@ function Watch({ s, m, list }: any) {
     };
     v.onloadedmetadata = () => {
       setDuration(v.duration);
-      if (m.pos && m.pos / m.duration < 0.96) v.currentTime = m.pos;
+      const at = Number(sessionStorage.getItem("continue:" + m.id));
+      sessionStorage.removeItem("continue:" + m.id);
+      if (at > 0 && at < v.duration) v.currentTime = at;
+      else if (m.pos && m.pos / m.duration < 0.96) v.currentTime = m.pos;
       v.playbackRate = +me.profile.speed || 1;
+      setRate(v.playbackRate);
     };
     v.ontimeupdate = () => {
       seek(v.currentTime);
@@ -487,9 +717,10 @@ function Watch({ s, m, list }: any) {
     async function init() {
       const { url } = await api("ticket", { id: m.id });
       if (!live) return;
-      const Player = m.name.endsWith(".m3u8")
+      const Player = m.name.toLowerCase().endsWith(".m3u8")
         ? (await import("hls.js")).default
         : null;
+      if (!live) return;
       if (Player?.isSupported()) {
         h = new Player();
         h.on(Player.Events.ERROR, (_, x) => {
@@ -512,25 +743,26 @@ function Watch({ s, m, list }: any) {
           const i = h!.levels.findIndex(
             (l) => l.height === +me.profile.quality,
           );
-          if (i >= 0) h!.currentLevel = i;
+          if (i >= 0) {
+            h!.currentLevel = i;
+            setLevel(i);
+          }
           const a = h!.audioTracks.findIndex(
             (l) => l.lang === me.profile.audio,
           );
           if (a >= 0) h!.audioTrack = a;
+          setTracks(h!.audioTracks.map((x) => x.name || x.lang || sourceLabel));
+          setAudio(a >= 0 ? a : h!.audioTrack);
         });
+        h.on(Player.Events.AUDIO_TRACKS_UPDATED, () =>
+          setTracks(h!.audioTracks.map((x) => x.name || x.lang || sourceLabel)),
+        );
+        h.on(Player.Events.AUDIO_TRACK_SWITCHED, (_, data) =>
+          setAudio(data.id),
+        );
         h.loadSource(url);
         h.attachMedia(v);
       } else v.src = url;
-      for (const sub of subs) {
-        const src = (await api("ticket", { id: sub.id })).url;
-        if (!live) return;
-        const tr = document.createElement("track");
-        tr.kind = "subtitles";
-        tr.label = sub.version + " " + sub.name;
-        tr.src = src;
-        tr.default = !!me.profile.sub && sub.name.includes(me.profile.sub);
-        v.append(tr);
-      }
     }
     init().catch(() => fail(true));
     return () => {
@@ -538,183 +770,1637 @@ function Watch({ s, m, list }: any) {
       window.removeEventListener("pagehide", persist);
       persist();
       h?.destroy();
+      v.onpause = null;
+      v.ontimeupdate = null;
+      v.onended = null;
+      v.onloadedmetadata = null;
       v.replaceChildren();
     };
   }, [attempt]);
-  return (
-    <div className="ok-watch">
-      <a className="ok-back" href={"/anime/" + s.id}>‹ بازگشت به جزئیات</a>
-      <div className="ok-player" ref={stage} onDoubleClick={e=>{if(e.target!==ref.current)return;const r=e.currentTarget.getBoundingClientRect();jump(e.clientX-r.left<r.width/2?-10:10);}} onTouchEnd={e=>{if(e.target!==ref.current)return;const r=e.currentTarget.getBoundingClientRect(), side=e.changedTouches[0].clientX-r.left<r.width/2?-1:1;const now=Date.now();if(now-tap.current.at<320&&tap.current.side===side){e.preventDefault();jump(side*10);tap.current.at=0;}else tap.current={at:now,side};}}>
-      <video
-        ref={ref}
-        onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)}
-        playsInline
-        autoPlay
-        controlsList="nodownload"
-        onError={() => fail(true)}
-      />
-      <div className="ok-cues" style={{fontSize:font,color,bottom:position+"%"}}>{cues.filter(c=>time-offset>=c.start&&time-offset<c.end).map((c,i)=><div key={i} dir="auto">{c.text}</div>)}</div>
-      <div className="ok-center"><button aria-label="۱۰ ثانیه عقب" onClick={()=>jump(-10)}><PlayerIcon name="back"/></button><button aria-label={playing?"توقف":"پخش"} onClick={toggle}><PlayerIcon name={playing?"pause":"play"}/></button><button aria-label="۱۰ ثانیه جلو" onClick={()=>jump(10)}><PlayerIcon name="forward"/></button></div>
-      <div className="ok-bar" dir="ltr"><button aria-label="تمام صفحه" onClick={()=>{const el=stage.current;const v=ref.current as any;if(document.fullscreenElement)document.exitFullscreen();else if(el?.requestFullscreen)el.requestFullscreen().catch(()=>v?.webkitEnterFullscreen?.());else v?.webkitEnterFullscreen?.();}}><PlayerIcon name="full"/></button><button aria-label="صدا" onClick={()=>{if(ref.current){ref.current.muted=!ref.current.muted;setMuted(ref.current.muted);}}}><PlayerIcon name={muted?"mute":"volume"}/></button><span>{clock(time)} / {clock(duration)}</span><input aria-label="زمان پخش" type="range" min="0" max={duration||1} step="0.1" value={time} onChange={e=>{if(ref.current)ref.current.currentTime=+e.target.value;seek(+e.target.value);}}/></div></div>
-      <div className="ok-heading"><h2 dir="auto">{title(s)}</h2><span>قسمت {m.ep}</span></div>
+  const [menu, setMenu] = state(""),
+    [visible, show] = state(true),
+    [full, setFull] = state(false),
+    [cinema, setCinema] = state(false);
+  const [audio, setAudio] = state(-1),
+    [level, setLevel] = state(-1),
+    [nativeTracks, setNativeTracks] = state<string[]>([]),
+    [tracks, setTracks] = state<string[]>([]);
+  const [feedback, say] = state(""),
+    [buffering, wait] = state(true),
+    [subActive, enable] = state(true),
+    [remote, busy] = state(false);
+  const hide = useRef(0),
+    hint = useRef(0),
+    tapTimer = useRef(0);
+  const wake = () => {
+    show(true);
+    window.clearTimeout(hide.current);
+    hide.current = window.setTimeout(() => {
+      if (!ref.current?.paused) show(false);
+    }, 3200);
+  };
+  const message = (msg: string) => {
+    say(msg);
+    window.clearTimeout(hint.current);
+    hint.current = window.setTimeout(() => say(""), 1400);
+  };
+  const hidden = playing && !visible && !menu;
+  const seekBy = (n: number) => {
+    jump(n);
+    message((n > 0 ? "+" : "−") + Math.abs(n) + "s");
+    wake();
+  };
+  const press = (e: React.MouseEvent<HTMLVideoElement>) => {
+    if (menu) {
+      setMenu("");
+      wake();
+      return;
+    }
+    const r = e.currentTarget.getBoundingClientRect(),
+      side = e.clientX - r.left < r.width / 2 ? -1 : 1,
+      now = Date.now();
+    window.clearTimeout(tapTimer.current);
+    if (now - tap.current.at < 310 && tap.current.side === side) {
+      seekBy(side * 10);
+      tap.current.at = 0;
+      return;
+    }
+    tap.current = { at: now, side };
+    const isTouch =
+      (e.nativeEvent as PointerEvent).pointerType === "touch" ||
+      matchMedia("(pointer:coarse)").matches;
+    if (isTouch && playing) {
+      if (visible) show(false);
+      else wake();
+      return;
+    }
+    tapTimer.current = window.setTimeout(() => {
+      toggle();
+      wake();
+    }, 315);
+  };
+  const fullscreen = async () => {
+    if (cinema) {
+      setCinema(false);
+      return;
+    }
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+      return;
+    }
+    try {
+      await stage.current!.requestFullscreen();
+    } catch {
+      setCinema(true);
+    }
+  };
+  effect(() => {
+    const onFull = () => setFull(document.fullscreenElement === stage.current);
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenu("");
+        setCinema(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", onFull);
+    document.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFull);
+      document.removeEventListener("keydown", onEsc);
+      for (const timer of [hint, hide, tapTimer])
+        window.clearTimeout(timer.current);
+    };
+  }, []);
+  effect(() => {
+    if (!cinema) return;
+    const old = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = old;
+    };
+  }, [cinema]);
+  effect(() => {
+    const v = ref.current as any;
+    const read = () => {
+      const a = Array.from(v.audioTracks || []) as any[];
+      setNativeTracks(
+        a.map((x, i) => x.label || x.language || audioLabel + " " + (i + 1)),
+      );
+      if (!engine) setAudio(a.findIndex((x) => x.enabled));
+    };
+    v.addEventListener("loadedmetadata", read);
+    v.audioTracks?.addEventListener("addtrack", read);
+    read();
+    return () => {
+      v.removeEventListener("loadedmetadata", read);
+      v.audioTracks?.removeEventListener("addtrack", read);
+    };
+  }, [engine]);
+  const serverSub = async (sub: Row, i: number) => {
+    busy(true);
+    try {
+      const { url } = await api("ticket", { id: sub.id });
+      const r = await fetch(url);
+      if (!r.ok) throw Error();
+      const f = new File([await r.blob()], subLabel + " " + (i + 1) + ".vtt");
+      setSubEncoding("auto");
+      await loadSub(f, "auto");
+    } catch {
+      message(
+        t(
+          "دریافت زیرنویس ناموفق بود.",
+          "Could not load subtitles.",
+          "تعذر تحميل الترجمة.",
+        ),
+      );
+    } finally {
+      busy(false);
+    }
+  };
+  effect(() => {
+    const i = subs.findIndex(
+      (x: Row) => me.profile.sub && x.name.includes(me.profile.sub),
+    );
+    if (i >= 0) serverSub(subs[i], i);
+  }, []);
+  const updateMenu = (key: string) => {
+    setMenu(menu === key ? "" : key);
+    wake();
+  };
+  const captions = () => setMenu("sub");
+  const control = (
+    name: string,
+    label: string,
+    act: () => void,
+    active = false,
+  ) => (
+    <button
+      aria-label={label}
+      title={label}
+      className={"ctrl " + name + (active ? " selected" : "")}
+      onClick={act}
+    >
+      <PlayerIcon name={name} />
+    </button>
+  );
+  const pip = !!document.pictureInPictureEnabled;
+  const airplay =
+    typeof (ref.current as any)?.webkitShowPlaybackTargetPicker === "function";
+  const playSpeed =
+    rate.toFixed(Number.isInteger(rate) ? 1 : 2).replace(/(\.\d)0$/, "$1") +
+    "×";
+  const quality =
+    level >= 0 && engine?.levels[level]
+      ? engine.levels[level].height + "p"
+      : engine
+        ? autoLabel
+        : versionLabel(m, ep.indexOf(m), ep.length);
+  const languages = tracks.length ? tracks : nativeTracks;
+  const off = t("خاموش", "Off", "إيقاف");
+  const row = (key: string, label: string, value: string, icon: string) => (
+    <button onClick={() => setMenu(key)}>
+      <PlayerIcon name={icon} />
+      {label}
+      <bdi>{value}</bdi>
+      <AccountIcon name="chevron" />
+    </button>
+  );
+  const options: Row = {
+    quality: qualityLabel,
+    audio: audioLabel,
+    speed: speedLabel,
+    sub: subLabel,
+  };
+  const panel = menu && (
+    <div
+      key={menu}
+      className={"options opt-" + menu}
+      dir={direction}
+      role="group"
+      aria-label={t("تنظیمات پخش", "Playback settings", "إعدادات التشغيل")}
+    >
+      {menu === "main" ? (
+        <>
+          {row("quality", qualityLabel, quality, "quality")}
+          {row("audio", audioLabel, languages[audio] || sourceLabel, "volume")}
+          {row(
+            "sub",
+            subLabel,
+            subName && subActive
+              ? subLabel + " · " + subName.split(".").pop()?.toUpperCase()
+              : off,
+            "cc",
+          )}
+          {row("speed", speedLabel, playSpeed, "speed")}
+        </>
+      ) : (
+        <>
+          <div className="sheet-title">
+            <button
+              onClick={() => setMenu("main")}
+              aria-label={t("بازگشت", "Back", "رجوع")}
+            >
+              <AccountIcon name="chevron" />
+            </button>
+            <strong>{options[menu]}</strong>
+            <button aria-label={closeLabel} onClick={() => updateMenu(menu)}>
+              <PlayerIcon name="close" />
+            </button>
+          </div>
+          {menu === "speed" && (
+            <div className="rates" dir="ltr">
+              {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((x) => (
+                <button
+                  key={x}
+                  aria-pressed={rate === x}
+                  onClick={() => {
+                    ref.current!.playbackRate = x;
+                    setRate(x);
+                    updateMenu(menu);
+                  }}
+                >
+                  {x}×
+                </button>
+              ))}
+            </div>
+          )}
+          {menu === "quality" && (
+            <>
+              {engine &&
+                [-1, ...engine.levels.map((_, i) => i)].map((i) => (
+                  <button
+                    key={i}
+                    aria-pressed={level === i}
+                    onClick={() => {
+                      engine.currentLevel = i;
+                      setLevel(i);
+                      updateMenu(menu);
+                    }}
+                  >
+                    {i < 0 ? autoLabel : engine.levels[i].height + "p"}
+                  </button>
+                ))}
+              {(!engine || ep.length > 1) &&
+                ep.map((x: Row, i: number) => (
+                  <a
+                    key={x.id}
+                    aria-current={x === m ? "true" : undefined}
+                    href={link(x)}
+                    onClick={(e) => {
+                      if (x === m) {
+                        e.preventDefault();
+                        updateMenu(menu);
+                      } else
+                        sessionStorage.setItem(
+                          "continue:" + x.id,
+                          String(ref.current!.currentTime),
+                        );
+                    }}
+                  >
+                    <bdi>{versionLabel(x, i, ep.length)}</bdi>
+                    <small>{x.name.split(".").pop().toUpperCase()}</small>
+                  </a>
+                ))}
+            </>
+          )}
+          {menu === "audio" &&
+            (languages.length ? (
+              languages.map((name, i) => (
+                <button
+                  key={i}
+                  aria-pressed={i === audio}
+                  onClick={() => {
+                    if (engine && tracks.length) engine.audioTrack = i;
+                    else {
+                      const a = (ref.current as any).audioTracks;
+                      for (let j = 0; j < a.length; j++) a[j].enabled = i === j;
+                    }
+                    setAudio(i);
+                    updateMenu(menu);
+                  }}
+                >
+                  {name}
+                </button>
+              ))
+            ) : (
+              <p>
+                {t(
+                  "فقط صدای اصلی در دسترس است.",
+                  "Only the original audio is available.",
+                  "الصوت الأصلي فقط متاح.",
+                )}
+              </p>
+            ))}
+          {menu === "sub" && (
+            <div className="sub-tools">
+              {subs.map((x: Row, i: number) => (
+                <button
+                  key={x.id}
+                  disabled={remote}
+                  onClick={() => serverSub(x, i)}
+                >
+                  {subLabel} {i + 1} ·{" "}
+                  <bdi>
+                    {String(x.version || x.name.split(".").pop()).slice(0, 22)}
+                  </bdi>
+                </button>
+              ))}
+              <label className="upload">
+                <PlayerIcon name="upload" />
+                {t("افزودن زیرنویس", "Add subtitles", "إضافة ترجمة")}
+                <small dir="ltr">SRT · VTT · ASS</small>
+                <input
+                  aria-label={t(
+                    "انتخاب فایل زیرنویس",
+                    "Choose subtitle file",
+                    "اختر ملف الترجمة",
+                  )}
+                  type="file"
+                  disabled={remote}
+                  accept=".srt,.vtt,.ass"
+                  onChange={(e) => {
+                    const f = e.currentTarget.files?.[0];
+                    e.currentTarget.value = "";
+                    if (f) loadSub(f).catch(() => message(error));
+                  }}
+                />
+              </label>
+              {subName && (
+                <div className="setting">
+                  <bdi>{subName}</bdi>
+                  <button onClick={() => enable(!subActive)}>
+                    {subActive
+                      ? t("خاموش کردن", "Disable", "إيقاف")
+                      : t("فعال کردن", "Enable", "تشغيل")}
+                  </button>
+                </div>
+              )}
+              <label className="setting">
+                {t("کدگذاری متن", "Encoding", "الترميز")}
+                <select
+                  value={subEncoding}
+                  onChange={(e) => {
+                    const enc = e.target.value;
+                    setSubEncoding(enc);
+                    if (subFile.current)
+                      loadSub(subFile.current, enc).catch(() => message(error));
+                  }}
+                >
+                  <option value="auto">{autoLabel}</option>
+                  {[
+                    "utf-8",
+                    "windows-1256",
+                    "utf-16le",
+                    "utf-16be",
+                    "windows-1252",
+                  ].map((enc) => (
+                    <option value={enc} key={enc}>
+                      {enc.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="setting">
+                {t("هماهنگی زیرنویس", "Sync", "التوقيت")}
+                <div className="step" dir="ltr">
+                  <button
+                    aria-label={t("کاهش تأخیر", "Earlier", "تقديم")}
+                    onClick={() => setOffset((x) => x - 0.25)}
+                  >
+                    −
+                  </button>
+                  <button
+                    aria-label={t("بازنشانی زمان", "Reset", "إعادة التعيين")}
+                    onClick={() => setOffset(0)}
+                  >
+                    {offset.toFixed(2)}s
+                  </button>
+                  <button
+                    aria-label={t("افزایش تأخیر", "Later", "تأخير")}
+                    onClick={() => setOffset((x) => x + 0.25)}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              <label className="setting">
+                {t("اندازه", "Size", "الحجم")} · {font}px
+                <input
+                  dir="ltr"
+                  type="range"
+                  min="12"
+                  max="46"
+                  value={font}
+                  onChange={(e) => setFont(+e.target.value)}
+                />
+              </label>
+              <div className="setting">
+                {t("رنگ", "Color", "اللون")}
+                <div className="swatches">
+                  {["#ffffff", "#ffe45e", "#98faff"].map((c) => (
+                    <button
+                      key={c}
+                      aria-label={c}
+                      aria-pressed={color === c}
+                      style={{ background: c }}
+                      onClick={() => setColor(c)}
+                    />
+                  ))}
+                  <input
+                    aria-label={t("رنگ دلخواه", "Custom color", "لون مخصص")}
+                    type="color"
+                    value={color}
+                    onChange={(e) => setColor(e.target.value)}
+                  />
+                </div>
+              </div>
+              <label className="setting">
+                {t("موقعیت", "Position", "الموقع")} · {position}%
+                <input
+                  dir="ltr"
+                  type="range"
+                  min="3"
+                  max="75"
+                  value={position}
+                  onChange={(e) => setPosition(+e.target.value)}
+                />
+              </label>
+              <div
+                className="sample"
+                style={{ color, fontSize: Math.min(font, 26) }}
+              >
+                {t("پیش‌نمایش زیرنویس", "Subtitle preview", "معاينة الترجمة")}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+  const player = (
+    <>
+      <div
+        ref={stage}
+        dir="ltr"
+        tabIndex={0}
+        className={
+          "stage" +
+          (hidden ? " idle" : "") +
+          (cinema || full ? " expanded" : "")
+        }
+        onPointerMove={(e) => {
+          if (e.pointerType === "mouse") wake();
+        }}
+        onFocus={(e) => {
+          if (e.target !== e.currentTarget) wake();
+        }}
+        onKeyDown={(e) => {
+          if ((e.target as HTMLElement).closest("button, a, input, select"))
+            return;
+          if (![" ", "ArrowRight", "ArrowLeft", "f", "k", "m"].includes(e.key))
+            return;
+          e.preventDefault();
+          wake();
+          if (e.key === "ArrowRight" || e.key === "ArrowLeft")
+            seekBy(e.key === "ArrowRight" ? 10 : -10);
+          else if (e.key === "f") fullscreen();
+          else if (e.key === "m") ref.current!.muted = !ref.current!.muted;
+          else toggle();
+        }}
+      >
+        <div className="frame">
+          <video
+            ref={ref}
+            playsInline
+            autoPlay
+            preload="metadata"
+            poster={s.banner || s.cover || undefined}
+            onError={() => fail(true)}
+            onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
+            onWaiting={() => wait(true)}
+            onCanPlay={() => wait(false)}
+            onClick={press}
+            onPlaying={() => {
+              wait(false);
+              setPlaying(true);
+              wake();
+            }}
+            onPlay={() => {
+              setPlaying(true);
+              wake();
+            }}
+            onPause={() => {
+              setPlaying(false);
+              show(true);
+            }}
+          />
+          {buffering && !failed && <span className="spinner" />}
+          {subActive && (
+            <div
+              className="cues"
+              style={
+                {
+                  fontSize: font,
+                  color,
+                  bottom: position + "%",
+                  "--caption-y": position + "%",
+                } as React.CSSProperties
+              }
+            >
+              {cues
+                .filter(
+                  (c) => time - offset >= c.start && time - offset < c.end,
+                )
+                .map((c, i) => (
+                  <div key={i} dir="auto">
+                    {c.text}
+                  </div>
+                ))}
+            </div>
+          )}
+          {feedback && (
+            <div dir="auto" className="feedback">
+              {feedback}
+            </div>
+          )}
+          <div className="tools">
+            {airplay &&
+              control("cast", "AirPlay", () =>
+                (ref.current as any).webkitShowPlaybackTargetPicker(),
+              )}
+            {control(
+              "full",
+              t("تغییر اندازهٔ پخش", "Toggle fullscreen", "ملء الشاشة"),
+              fullscreen,
+            )}
+          </div>
+          <div className="transport">
+            <input
+              aria-label={t("زمان پخش", "Seek", "الوقت")}
+              type="range"
+              className="scrub"
+              min={0}
+              max={duration || 1}
+              step=".1"
+              value={time}
+              dir="ltr"
+              style={
+                {
+                  "--played": (duration ? (time / duration) * 100 : 0) + "%",
+                } as React.CSSProperties
+              }
+              onChange={(e) => {
+                ref.current!.currentTime = +e.target.value;
+                seek(+e.target.value);
+                wake();
+              }}
+            />
+            <div className={"buttons" + (duration >= 3600 ? " hours" : "")}>
+              {control(
+                playing ? "pause" : "play",
+                playing
+                  ? t("مکث", "Pause", "إيقاف مؤقت")
+                  : t("پخش", "Play", "تشغيل"),
+                toggle,
+              )}
+              {control(
+                "back",
+                t("۱۰ ثانیه عقب", "Back 10 seconds", "رجوع ١٠ ثوانٍ"),
+                () => seekBy(-10),
+              )}
+              {control(
+                "forward",
+                t("۱۰ ثانیه جلو", "Forward 10 seconds", "تقديم ١٠ ثوانٍ"),
+                () => seekBy(10),
+              )}
+              {control(
+                muted ? "mute" : "volume",
+                t("صدا", "Mute or unmute", "الصوت"),
+                () => {
+                  ref.current!.muted = !ref.current!.muted;
+                },
+              )}
+              <span className="time">
+                {secondsLabel(time)} / {secondsLabel(duration)}
+              </span>
+              <i />
+              {control(
+                "gear",
+                t("تنظیمات پخش", "Settings", "الإعدادات"),
+                () => updateMenu("main"),
+                !!menu,
+              )}
+              {control(
+                "cc",
+                subLabel,
+                () => (menu === "sub" ? updateMenu("sub") : captions()),
+                !!subName && subActive,
+              )}
+              {pip &&
+                control(
+                  "pip",
+                  t("تصویر در تصویر", "Picture in picture", "صورة داخل صورة"),
+                  async () => {
+                    try {
+                      if (document.pictureInPictureElement)
+                        await document.exitPictureInPicture();
+                      else await ref.current!.requestPictureInPicture();
+                    } catch {
+                      message(
+                        t(
+                          "تصویر در تصویر در دسترس نیست.",
+                          "Picture in picture unavailable.",
+                          "الميزة غير متاحة.",
+                        ),
+                      );
+                    }
+                  },
+                )}
+              {control(
+                "full",
+                cinema || full
+                  ? t("خروج از تمام‌صفحه", "Exit fullscreen", "خروج")
+                  : t("تمام‌صفحه", "Fullscreen", "ملء الشاشة"),
+                fullscreen,
+              )}
+            </div>
+          </div>
+          {marks && time >= marks.start && time < marks.stop && (
+            <button
+              dir={direction}
+              className="skip"
+              onClick={() => (ref.current!.currentTime = marks.stop)}
+            >
+              {t("رد کردن تیتراژ", "Skip intro", "تخطي المقدمة")}
+            </button>
+          )}
+          {next && !!marks?.ending && time >= marks.ending && (
+            <a className="skip" href={link(next)}>
+              {t("قسمت بعدی", "Next episode", "الحلقة التالية")}
+            </a>
+          )}
+        </div>
+        {panel}
+      </div>
       {failed && (
-        <p>
+        <div className="retry">
           {t(
-            "پخش انجام نشد. نسخهٔ دیگری انتخاب کن یا",
-            "Playback failed. Select another version or",
-            "تعذّر التشغيل. اختر نسخة أخرى أو",
-          )}{" "}
+            "پخش این نسخه ممکن نیست.",
+            "Unable to play this version.",
+            "تعذر تشغيل هذه النسخة.",
+          )}
           <button
             onClick={() => {
               fail(false);
-              retry(attempt + 1);
+              wait(true);
+              engineSet(null);
+              setTracks([]);
+              setLevel(-1);
+              retry((n) => n + 1);
             }}
           >
-            {t("دوباره تلاش کن", "try again", "حاول مجددًا")}
+            {t("تلاش دوباره", "Retry", "إعادة المحاولة")}
           </button>
-        </p>
+        </div>
       )}
-      <div className="flex">
-        {ep.map((x: Row) => (
-          <a key={x.id} className={x === m ? "primary" : "box"} href={link(x)}>
-            {String(x.version||"").match(/(?:2160|1080|720|480|360)p/i)?.[0] || `نسخه ${ep.indexOf(x)+1}`}
-          </a>
-        ))}
-        {engine && (
-          <>
-            <select
-              aria-label={t("کیفیت پخش", "Quality", "جودة التشغيل")}
-              onChange={(e) => (engine.currentLevel = +e.target.value)}
-            >
-              <option value="-1">{t("خودکار", "Auto", "تلقائي")}</option>
-              {engine.levels.map((l, i) => (
-                <option value={i} key={i}>
-                  {l.height}p
-                </option>
-              ))}
-            </select>
-            {!!engine.audioTracks.length && (
-              <select
-                aria-label={t("زبان صدا", "Audio", "لغة الصوت")}
-                onChange={(e) => (engine.audioTrack = +e.target.value)}
-              >
-                {engine.audioTracks.map((l, i) => (
-                  <option key={i} value={i}>
-                    {l.name}
-                  </option>
-                ))}
-              </select>
-            )}
-          </>
-        )}
-        {marks && time >= marks.start && time < marks.stop && (
-          <button onClick={() => (ref.current!.currentTime = marks.stop)}>
-            {t("رد کردن تیتراژ آغازین", "Skip intro", "تخطي المقدمة")}
-          </button>
-        )}
+      <div className="now-playing">
+        <span>
+          {seasonLabel} {m.season} · {epLabel} {m.ep}
+        </span>
         {next && (
-          <a className="primary" href={link(next)}>
-            {marks?.ending && time >= marks.ending
-              ? t("رد کردن تیتراژ پایانی", "Skip credits", "تخطي شارة النهاية")
-              : t("قسمت بعد", "Next episode", "التالي")}{" "}
-            ◀
+          <a href={link(next)}>
+            {t("قسمت بعدی", "Next episode", "الحلقة التالية")}{" "}
+            <AccountIcon name="chevron" />
           </a>
         )}
       </div>
-      <section className="ok-download"><button className="ok-download-toggle" aria-expanded={downloadOpen} onClick={()=>setDownloadOpen(!downloadOpen)}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg> دانلود قسمت {m.ep}</button>{downloadOpen&&<div className="ok-download-list">{downloadable.length?downloadable.map((x:Row,i:number)=><button key={x.id} disabled={downloadBusy} onClick={()=>downloadVideo(x)}><span>{String(x.version||"").match(/(?:2160|1080|720|480|360)p/i)?.[0]||`نسخه ${i+1}`} · {String(x.name).split(".").pop()?.toUpperCase()}</span><small>{Number(x.size)>0?(Number(x.size)/1073741824).toFixed(2)+" GB":"حجم نامشخص"}</small><strong>دانلود</strong></button>):<p>نسخه قابل دانلود مستقیم موجود نیست (HLS).</p>}</div>}</section>
-      <div className="ok-speed"><strong>سرعت پخش</strong><div className="ok-rates" dir="ltr">{[.5,.75,1,1.25,1.5,2].map(x=><button key={x} aria-pressed={rate===x} onClick={()=>{setRate(x);if(ref.current)ref.current.playbackRate=x;}}>{x}×</button>)}</div></div>
-      <div className="ok-sub"><button className="ok-sub-head" aria-expanded={subOpen} onClick={()=>setSubOpen(!subOpen)}><span>زیرنویس</span><span>CC {subOpen?"⌃":"⌄"}</span></button>{subOpen&&<div className="ok-sub-body"><label className="ok-upload"><PlayerIcon name="upload"/><strong>افزودن زیرنویس</strong><small>از گوشی یا کامپیوتر · SRT / VTT / ASS</small><input aria-label="انتخاب فایل زیرنویس" type="file" accept=".srt,.vtt,.ass" onChange={e=>{const f=e.target.files?.[0];if(f)loadSub(f).catch(()=>toast("خطا در خواندن زیرنویس"));}}/></label>{subName&&<div className="ok-file"><bdi>{subName}</bdi><button onClick={()=>{subFile.current=null;setCues([]);setSubName("");}}>حذف</button></div>}
-      <label className="ok-setting"><span>کدگذاری متن</span><select value={subEncoding} onChange={e=>{const enc=e.target.value;setSubEncoding(enc);if(subFile.current)loadSub(subFile.current,enc).catch(()=>toast("خطا در خواندن زیرنویس"));}}><option value="auto">تشخیص خودکار</option><option value="utf-8">UTF-8</option><option value="windows-1256">فارسی / عربی (1256)</option><option value="utf-16le">UTF-16 LE</option><option value="utf-16be">UTF-16 BE</option><option value="windows-1252">Windows-1252</option></select></label><div className="ok-setting"><span>هماهنگی زیرنویس</span><div className="ok-step" dir="ltr"><button aria-label="کاهش تأخیر" onClick={()=>setOffset(x=>Math.round((x-.25)*100)/100)}>−</button><button aria-label="بازنشانی زمان" onClick={()=>setOffset(0)}>{offset.toFixed(2)}s</button><button aria-label="افزایش تأخیر" onClick={()=>setOffset(x=>Math.round((x+.25)*100)/100)}>+</button></div></div>
-      <label className="ok-setting"><span>اندازه <small>{font}px</small></span><input type="range" min="12" max="42" value={font} onChange={e=>setFont(+e.target.value)}/></label><div className="ok-setting"><span>رنگ زیرنویس</span><div className="ok-colors">{["#ffffff","#ffe45e","#ff9c54","#a5e7ff"].map(c=><button key={c} aria-label={c} aria-pressed={color===c} style={{background:c}} onClick={()=>setColor(c)}/>)}<input aria-label="رنگ دلخواه" type="color" value={color} onChange={e=>setColor(e.target.value)}/></div></div><label className="ok-setting"><span>موقعیت <small>{position}%</small></span><input type="range" min="5" max="75" value={position} onChange={e=>setPosition(+e.target.value)}/></label><div className="ok-preview" style={{color,fontSize:Math.min(font,26)}}>پیش‌نمایش زیرنویس</div></div>}</div>
-      <h3>قسمت‌ها</h3><div className="ok-episodes">{list.filter((x:Row,i:number)=>list.findIndex((y:Row)=>y.ep===x.ep&&y.season===x.season)===i).map((x:Row)=><a key={x.id} href={link(x)}><Art src={x.thumbnail||x.cover||s.cover} hero/><div><strong>قسمت {x.ep}</strong><small>فصل {x.season}</small></div><span className="ok-episode-play"><PlayerIcon name="play"/></span></a>)}</div>
+    </>
+  );
+  return (
+    <Show
+      {...{ s, list, m, player, toggle, playing }}
+      started={time > 0.1 || m.pos > 0}
+    />
+  );
+}
+const direction = lang === "en" ? "ltr" : "rtl";
+const speedLabel = t("سرعت پخش", "Speed", "السرعة"),
+  subLabel = t("زیرنویس", "Subtitles", "الترجمة"),
+  qualityLabel = t("کیفیت", "Quality", "الجودة"),
+  audioLabel = t("زبان صدا", "Audio", "الصوت"),
+  autoLabel = t("خودکار", "Auto", "تلقائي"),
+  sourceLabel = t("اصلی", "Original", "أصلي");
+const seasonLabel = t("فصل", "Season", "الموسم"),
+  epLabel = t("قسمت", "Episode", "الحلقة"),
+  downloadLabel = t("دانلود", "Download", "تنزيل"),
+  closeLabel = t("بستن", "Close", "إغلاق");
+const watchLink = (s: Row, x: Row) => "/watch/" + s.id + "/" + x.id;
+const secondsLabel = (n: number) =>
+  Number.isFinite(n)
+    ? (n >= 3600 ? Math.floor(n / 3600) + ":" : "") +
+      String(Math.floor(n / 60) % 60).padStart(2, "0") +
+      ":" +
+      String(Math.floor(n % 60)).padStart(2, "0")
+    : "00:00";
+const sameEpisode = (a: Row, b?: Row) =>
+  a.ep === b?.ep && a.season === b?.season;
+const downloadOK = (x: Row) => /\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name || "");
+const versionLabel = (x: Row, i: number, count: number) =>
+  ((x.version || "") + " " + x.name).match(
+    /(?:4320|2160|1440|1080|720|576|540|480|360|240|180)p/i,
+  )?.[0] ||
+  (count > 1 ? t("نسخه", "Version", "نسخة") + " " + (i + 1) : sourceLabel);
+function unpack(x: Row) {
+  if (typeof x.descr !== "string" || !x.descr.startsWith("OKIMA1:")) return x;
+  try {
+    const [descr, caption, summary, thumbnail, runtime] = JSON.parse(
+      x.descr.slice(7),
+    );
+    if (
+      [descr, caption, summary, thumbnail, runtime].every(
+        (a) => typeof a === "string",
+      )
+    )
+      return {
+        ...x,
+        descr,
+        caption,
+        summary,
+        thumbnail: /^\/api\/image\/[a-f0-9-]+$/.test(thumbnail)
+          ? thumbnail
+          : "",
+        runtime: Number(runtime) || 0,
+      };
+  } catch {}
+  return x;
+}
+function EpisodeFields({ file }: { file: Row }) {
+  const [url, setURL] = state(file.thumbnail || ""),
+    [uploading, busy] = state(false);
+  return (
+    <fieldset className="ep-fields">
+      <legend>نمایش در فهرست قسمت‌ها</legend>
+      <label>
+        عنوان قسمت
+        <input name="caption" defaultValue={file.caption} maxLength={120} />
+      </label>
+      <label>
+        مدت به ثانیه
+        <input
+          name="runtime"
+          defaultValue={file.runtime || ""}
+          min="1"
+          type="number"
+        />
+      </label>
+      <label>
+        خلاصهٔ قسمت
+        <textarea name="summary" defaultValue={file.summary} maxLength={500} />
+      </label>
+      <label>
+        تصویر قسمت
+        <input
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          disabled={uploading}
+          onChange={async (e) => {
+            const f = e.currentTarget.files?.[0];
+            if (!f) return;
+            const btn =
+              e.currentTarget.form?.querySelector<HTMLButtonElement>(
+                "button.primary",
+              );
+            if (btn) btn.disabled = true;
+            busy(true);
+            try {
+              setURL((await api("admin/image", f)).url);
+            } finally {
+              busy(false);
+              if (btn) btn.disabled = false;
+            }
+          }}
+        />
+      </label>
+      <input name="thumbnail" type="hidden" value={url} />
+      {uploading && <span>در حال بارگذاری…</span>}
+      {url && (
+        <div>
+          <img className="ep-preview" alt="تصویر قسمت" src={url} />
+          <button type="button" onClick={() => setURL("")}>
+            حذف تصویر
+          </button>
+        </div>
+      )}
+    </fieldset>
+  );
+}
+function Downloads({ items, close }: { items: Row[]; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null),
+    [busy, setBusy] = state(false),
+    [warning, setWarning] = state("");
+  effect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  const files = items.filter(downloadOK);
+  async function download(x: Row) {
+    setBusy(true);
+    setWarning("");
+    try {
+      const { url } = await api("ticket", { id: x.id });
+      const a = document.createElement("a");
+      const dest = new URL(url, location.href);
+      dest.searchParams.set("download", "1");
+      a.href = dest.href;
+      a.download = "";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch {
+      setWarning(
+        t(
+          "دریافت لینک دانلود ناموفق بود.",
+          "Could not get a download link.",
+          "تعذّر الحصول على رابط التنزيل.",
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <dialog
+      ref={dialog}
+      onCancel={close}
+      className="downloads"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <section>
+        <div className="sheet-title">
+          <strong>
+            {downloadLabel} · {seasonLabel} {items[0].season} · {epLabel}{" "}
+            {items[0].ep}
+          </strong>
+          <button aria-label={closeLabel} onClick={close}>
+            <PlayerIcon name="close" />
+          </button>
+        </div>
+        {files.length ? (
+          files.map((x, i) => (
+            <button key={x.id} disabled={busy} onClick={() => download(x)}>
+              <bdi>{versionLabel(x, i, files.length)}</bdi>
+              <small dir="ltr">
+                {String(x.name).split(".").pop()?.toUpperCase()}{" "}
+                {Number(x.size) > 0
+                  ? " · " +
+                    (x.size >= 1073741824
+                      ? (x.size / 1073741824).toFixed(2) + " GB"
+                      : (x.size / 1048576).toFixed(1) + " MB")
+                  : ""}
+              </small>
+              <PlayerIcon name="download" />
+            </button>
+          ))
+        ) : (
+          <p>
+            {t(
+              "دانلود مستقیم برای این قسمت در دسترس نیست.",
+              "No direct download available.",
+              "التنزيل المباشر غير متاح.",
+            )}
+          </p>
+        )}
+        {warning && <p role="alert">{warning}</p>}
+      </section>
+    </dialog>
+  );
+}
+const EpisodeList = React.memo(function EpisodeList({
+  s,
+  list,
+  current,
+  download,
+}: {
+  s: Row;
+  list: Row[];
+  current: Row;
+  download: (n: Row) => void;
+}) {
+  const [season, change] = state(current?.season),
+    [pick, picking] = state(false);
+  const seasons = new Map<number, Map<number, Row[]>>();
+  for (const x of list) {
+    if (!seasons.has(x.season)) seasons.set(x.season, new Map());
+    const group = seasons.get(x.season)!;
+    if (!group.has(x.ep)) group.set(x.ep, []);
+    group.get(x.ep)!.push(x);
+  }
+  const group = seasons.get(season),
+    box = useRef<HTMLDivElement>(null),
+    nav = useRef<HTMLDivElement>(null);
+  effect(() => {
+    const el = nav.current,
+      active = el?.querySelector<HTMLElement>("button[aria-pressed=true]");
+    if (el && active) {
+      el.scrollTop = Math.max(0, active.offsetTop - el.clientHeight / 2);
+      el.scrollLeft = Math.max(
+        0,
+        active.offsetLeft - el.clientWidth / 2 + active.offsetWidth / 2,
+      );
+    }
+  }, [season, pick]);
+  effect(() => {
+    const el = box.current,
+      active = el?.querySelector<HTMLElement>(".now");
+    if (el) el.scrollTop = active ? Math.max(0, active.offsetTop - 90) : 0;
+  }, [season, pick]);
+  if (!list.length)
+    return (
+      <p>
+        {t(
+          "هنوز قسمتی منتشر نشده است.",
+          "No episodes available yet.",
+          "لا توجد حلقات بعد.",
+        )}
+      </p>
+    );
+  return (
+    <section className={"episodes panel" + (pick ? " picking" : "")}>
+      <div className="ep-tabs" dir="ltr">
+        <button aria-pressed={pick} onClick={() => picking(true)}>
+          {t("فصل‌ها", "Seasons", "المواسم")}
+        </button>
+        <button aria-pressed={!pick} onClick={() => picking(false)}>
+          {t("قسمت‌ها", "Episodes", "الحلقات")}
+        </button>
+        <span dir={direction}>
+          {seasonLabel} {season} · {group?.size} {epLabel}
+        </span>
+      </div>
+      <div className="ep-content" dir="ltr">
+        <div className="seasons" ref={nav}>
+          {Array.from(seasons, ([n, map]) => (
+            <button
+              key={n}
+              aria-pressed={season === n}
+              dir={direction}
+              onClick={() => {
+                change(n);
+                picking(false);
+              }}
+            >
+              <strong>
+                {seasonLabel} {n}
+              </strong>
+              <small>
+                {map.size} {epLabel}
+              </small>
+            </button>
+          ))}
+        </div>
+        {!pick && (
+          <div className="ep-rows" ref={box}>
+            {Array.from(group?.values() || [], (variants) => {
+              const active = variants.find((x) => x.id === current?.id),
+                x =
+                  active ||
+                  variants.find(
+                    (v) => v.pos > 0 && v.pos / v.duration < 0.96,
+                  ) ||
+                  variants.find(
+                    (v) => current?.version && v.version === current.version,
+                  ) ||
+                  variants[0];
+              const data = (key: string) =>
+                  x[key] || variants.find((v) => v[key])?.[key],
+                dur = data("duration") || data("runtime");
+              const label =
+                s.movie && group?.size === 1
+                  ? t("فیلم", "Movie", "فيلم")
+                  : epLabel + " " + x.ep;
+              return (
+                <div key={x.id} className={"ep-row" + (active ? " now" : "")}>
+                  <a
+                    href={watchLink(s, x)}
+                    aria-current={active ? "true" : undefined}
+                  >
+                    <div className="ep-art">
+                      <Art
+                        hero
+                        src={
+                          data("thumbnail") || x.cover || s.banner || s.cover
+                        }
+                      />
+                      {!data("thumbnail") && (
+                        <span>{String(x.ep).padStart(2, "0")}</span>
+                      )}
+                      {x.pos > 0 && dur > 0 && (
+                        <progress value={x.pos} max={dur} />
+                      )}
+                    </div>
+                    <div className="ep-label" dir={direction}>
+                      <strong>
+                        {label}
+                        {data("caption") && " · " + data("caption")}
+                      </strong>
+                      {!!dur && <small dir="ltr">{secondsLabel(dur)}</small>}
+                    </div>
+                    {data("summary") && (
+                      <p dir={direction}>{data("summary")}</p>
+                    )}
+                  </a>
+                  {variants.some(downloadOK) && (
+                    <button
+                      aria-label={downloadLabel + " " + label}
+                      onClick={() => download(x)}
+                    >
+                      <PlayerIcon name="download" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+});
+function Story({ text }: { text: string }) {
+  const [expanded, expand] = state(false),
+    [long, setLong] = state(false),
+    paragraph = useRef<HTMLParagraphElement>(null);
+  effect(() => {
+    const p = paragraph.current!;
+    const check = () => {
+      if (!expanded) setLong(p.scrollHeight > p.clientHeight + 1);
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(p);
+    return () => ro.disconnect();
+  }, [text, expanded]);
+  return (
+    <div className="story">
+      <p ref={paragraph} dir="auto" className={expanded ? "" : "clamped"}>
+        {text}
+      </p>
+      {(long || expanded) && (
+        <button aria-expanded={expanded} onClick={() => expand(!expanded)}>
+          {expanded ? t("کمتر", "Less", "أقل") : t("بیشتر", "More", "المزيد")}
+        </button>
+      )}
     </div>
   );
 }
-function Details() {
-  const [s] = useLoad("show?id=" + id),
-    [season, change] = state<number | null>(null),
-    [saved, save] = state<boolean | null>(null),
-    [expanded, setExpanded] = state(false);
-  if (!s || s.failure) return <Loading v={s} />;
-  const list = s.entries.filter((x: Row) => x.kind === "video"),
-    m = list.find((x: Row) => x.id === path[3]);
-  if (m) return <Watch s={s} m={m} list={list} />;
-  const on = saved ?? s.saved,
-    seasons = Array.from(new Set<number>(list.map((x: Row) => x.season)));
-  const current = season ?? seasons[0];
-  const eps = list.filter((x: Row) => x.season === current);
-  const preferred = (x: Row) =>
-    me.profile.quality && String(x.version || "").includes(me.profile.quality + "p");
-  const chosen = eps
-    .filter(
-      (x: Row, i: number) => eps.findIndex((v: Row) => v.ep === x.ep) === i,
-    )
-    .map((x: Row) => eps.find((v: Row) => v.ep === x.ep && preferred(v)) || x);
-  const first = chosen.find((x: Row) => x.pos > 0 && (!x.duration || x.pos < x.duration * .96)) || chosen[0];
+function Show({
+  s,
+  list,
+  m,
+  player,
+  toggle,
+  playing = false,
+  started = false,
+}: any) {
+  const [saved, save] = state(!!s.saved),
+    [working, busy] = state(false),
+    [files, setFiles] = state<Row[]>([]);
+  const [history] = useLoad(m ? "" : "history");
+  const last =
+    Array.isArray(history) &&
+    history.find((h: Row) => h.show === s.id && h.pos / h.duration < 0.96);
+  const resume =
+    list.find((x: Row) => x.id === last?.media) ||
+    list.find((x: Row) => x.pos > 0 && x.pos / x.duration < 0.96);
+  const first =
+    m ||
+    resume ||
+    list.find(
+      (x: Row) =>
+        sameEpisode(x, list[0]) &&
+        me.profile.quality &&
+        String(x.version).includes(me.profile.quality + "p"),
+    ) ||
+    list[0];
+  const versions = (n: Row) => list.filter((x: Row) => sameEpisode(n, x));
+  const download = React.useCallback(
+    (n: Row) => setFiles(list.filter((x: Row) => sameEpisode(n, x))),
+    [list],
+  );
+  const split = (a: any): string[] =>
+    Array.isArray(a)
+      ? a
+      : String(a || "")
+          .split(/[,،|•]/)
+          .map((g) => g.trim())
+          .filter(Boolean);
+  const alias = [...split(s.aliases), String(s.name || "")].find(
+    (a) =>
+      typeof a === "string" &&
+      /^[a-zA-Z]/.test(a) &&
+      !/[._\[\]]/.test(a) &&
+      a.length >= 3 &&
+      a.toLowerCase() !== title(s).toLowerCase() &&
+      a.length <= 100,
+  );
+  const statusKey =
+    ({ Ended: "FINISHED", Running: "RELEASING", "On Hiatus": "HIATUS" } as Row)[
+      s.status
+    ] || s.status;
+  const status = statuses[statusKey as keyof typeof statuses] || s.status;
+  const count = new Set(list.map((x: Row) => x.season)).size;
+  const total = new Set(list.map((x: Row) => [x.season, x.ep].join(":"))).size;
+  const format = s.movie
+    ? t("فیلم", "Movie", "فيلم")
+    : t("سریال", "Series", "مسلسل");
+  const playLabel = playing
+    ? t("مکث", "Pause", "إيقاف مؤقت")
+    : (m ? started : resume)
+      ? t("ادامهٔ تماشا", "Resume", "متابعة المشاهدة")
+      : t("شروع تماشا", "Watch now", "شاهد الآن");
+  const share = async () => {
+    try {
+      if (navigator.share)
+        await navigator.share({ title: title(s), url: location.href });
+      else {
+        await navigator.clipboard.writeText(location.href);
+        toast(t("لینک کپی شد.", "Link copied.", "تم نسخ الرابط."));
+      }
+    } catch (err: any) {
+      if (err.name !== "AbortError")
+        window.prompt(t("کپی لینک", "Copy link", "نسخ الرابط"), location.href);
+    }
+  };
+  const rows = [
+    [t("استودیو", "Studio", "الاستوديو"), s.studio],
+    [t("نوع اثر", "Format", "النوع"), format],
+    [t("سال انتشار", "Year", "سنة الإصدار"), s.year],
+    [t("وضعیت", "Status", "الحالة"), status],
+    [t("قسمت‌های موجود", "Available episodes", "الحلقات المتاحة"), total],
+  ];
   return (
-    <section className="show-page">
-      <div className="show-hero">
-        <div className="show-backdrop"><Art hero src={s.banner || s.cover}/></div>
-        <div className="show-intro">
-          <Art src={s.cover}/>
-          <div className="show-copy">
-            <h1 dir="auto">{title(s)}</h1>
-            <div className="show-meta">{s.year && <span>{s.year}</span>}{s.score && <span>★ {s.score}</span>}{(Array.isArray(s.genres)?s.genres:typeof s.genres === "string"?s.genres.split(/[,،]/):[]).slice(0,3).map((g:string,i:number)=><span key={i}>{g}</span>)}</div>
-            <div className="show-actions">
-              {first && <a className="primary" href={"/watch/"+id+"/"+first.id}>▶ {first.pos>0?t("ادامه تماشا","Continue watching","متابعة المشاهدة"):t("شروع تماشا","Watch now","شاهد الآن")}</a>}
-              <button aria-pressed={on} onClick={async()=>{await api("favorite",{id,on:!on});save(!on);}}>{on?"✓":"＋"} {t("فهرست من","My list","قائمتي")}</button>
+    <section className="show-page" dir="ltr">
+      <div className="watch-left" dir={direction}>
+        {player ||
+          (first ? (
+            <a className="cover-play" href={watchLink(s, first)}>
+              <Art hero src={s.banner || s.cover} />
+              <span>
+                <PlayerIcon name="play" />
+                {playLabel}
+              </span>
+            </a>
+          ) : (
+            <div className="cover-play">
+              <Art hero src={s.banner || s.cover} />
             </div>
-            {s.desc && <div className="show-summary"><p dir="auto" className={expanded?"":"show-clamp"}>{s.desc}</p><button onClick={()=>setExpanded(!expanded)} aria-expanded={expanded}>{expanded?t("کمتر","Less","أقل"):t("بیشتر","More","المزيد")}</button></div>}
-          </div>
-        </div>
+          ))}
       </div>
-      <div className="show-section"><h2>{t("قسمت‌ها","Episodes","الحلقات")}</h2><div className="show-seasons">{seasons.map(n=><button key={n} className={n===current?"primary":""} onClick={()=>change(n)}>{t("فصل","Season","الموسم")} {n}</button>)}</div></div>
-      <div className="show-episodes">{chosen.map((x:Row)=><a key={x.id} href={"/watch/"+id+"/"+x.id} className="show-episode"><div className="show-thumb"><Art hero src={x.thumbnail||x.cover||s.banner||s.cover}/><span>▶</span></div><div><strong>{s.movie?t("تماشای فیلم","Watch movie","شاهد الفيلم"):t("قسمت","Episode","الحلقة")+" "+x.ep}</strong>{x.duration>0&&<small>{Math.floor(x.duration/60)} {t("دقیقه","min","دقيقة")}</small>}{x.pos>0&&x.duration>0&&<progress max={x.duration} value={x.pos}/>}</div></a>)}</div>
-      {!chosen.length&&<p>{t("هنوز قسمتی منتشر نشده است.","No episodes available yet.","لا توجد حلقات بعد.")}</p>}
-      {Array.isArray(s.related)&&s.related.length>0&&<><h2>{t("عناوین مرتبط","Related titles","عناوين ذات صلة")}</h2><div className="flex">{s.related.map((x:string,i:number)=><a className="box" key={i} href={"/browse?q="+encodeURIComponent(x)}>{x}</a>)}</div></>}
+      <div className="show-side">
+        {" "}
+        <section className="synopsis" dir={direction}>
+          <div className="backdrop">
+            <Art hero src={s.banner || s.cover} />
+          </div>
+          <h1>
+            <bdi>{title(s)}</bdi>
+          </h1>
+          {alias && (
+            <div className="alternate">
+              <bdi>{alias}</bdi>
+            </div>
+          )}
+          <div className="facts">
+            {status && (
+              <span className={statusKey === "RELEASING" ? "airing" : ""}>
+                {status}
+              </span>
+            )}
+            {!s.movie && count > 0 && (
+              <span>
+                {count} {seasonLabel}
+              </span>
+            )}
+            <span>{format}</span>
+            {s.year && <span>{s.year}</span>}
+            {Number(s.score) > 0 && (
+              <strong dir="ltr">
+                ★ {Number((s.score / 10).toFixed(1))} <small>/ 10</small>
+              </strong>
+            )}
+          </div>
+          <div className="tags">
+            {split(s.genres || s.info)
+              .filter((x) => !/[0-9۰-۹]{4}/.test(x))
+              .slice(0, 6)
+              .map((g, i) => (
+                <span key={i}>{g}</span>
+              ))}
+          </div>
+          {s.desc && <Story text={s.desc} />}
+          <div className="show-actions">
+            {first &&
+              (m ? (
+                <button className="primary" onClick={toggle}>
+                  <PlayerIcon name={playing ? "pause" : "play"} />
+                  {playLabel}
+                </button>
+              ) : (
+                <a className="primary" href={watchLink(s, first)}>
+                  <PlayerIcon name="play" />
+                  {playLabel}
+                </a>
+              ))}
+            <button
+              disabled={working}
+              aria-pressed={saved}
+              onClick={async () => {
+                busy(true);
+                try {
+                  await api("favorite", { id: s.id, on: !saved });
+                  save(!saved);
+                } finally {
+                  busy(false);
+                }
+              }}
+            >
+              <PlayerIcon name={saved ? "check" : "plus"} />
+              {t("فهرست من", "My list", "قائمتي")}
+            </button>
+            {first && versions(first).some(downloadOK) && (
+              <button
+                aria-label={downloadLabel}
+                title={downloadLabel}
+                onClick={() => download(first)}
+              >
+                <PlayerIcon name="download" />
+              </button>
+            )}
+            <button
+              aria-label={t("اشتراک‌گذاری", "Share", "مشاركة")}
+              title={t("اشتراک‌گذاری", "Share", "مشاركة")}
+              onClick={share}
+            >
+              <PlayerIcon name="share" />
+            </button>
+          </div>
+        </section>
+        <section className="info-box panel" dir={direction}>
+          <h2>
+            <PlayerIcon name="film" />
+            {t("اطلاعات اثر", "Details", "التفاصيل")}
+          </h2>
+          <div>
+            <Art src={s.cover || s.banner} />
+            <dl>
+              {rows
+                .filter(([, v]) => v != null && v !== "")
+                .map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>
+                      <bdi>{v}</bdi>
+                    </dd>
+                  </div>
+                ))}
+            </dl>
+          </div>
+        </section>
+      </div>{" "}
+      <div className="chapters" dir={direction}>
+        <EpisodeList s={s} list={list} current={first} download={download} />
+        {Array.isArray(s.related) && s.related.length > 0 && (
+          <>
+            <h2>{t("آثار مرتبط", "Related titles", "عناوين ذات صلة")}</h2>
+            <div className="flex">
+              {s.related.map((x: string, i: number) => (
+                <a
+                  className="box"
+                  key={i}
+                  href={"/browse?q=" + encodeURIComponent(x)}
+                >
+                  {x}
+                </a>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+      {files.length > 0 && (
+        <Downloads items={files} close={() => setFiles([])} />
+      )}
     </section>
   );
 }
-function AccountIcon({name}: {name:string}) {
- const paths: Record<string,string> = {bell:"M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",home:"M3 10 12 3l9 7v11h-6v-7H9v7H3Z",search:"M21 21l-6-6 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",list:"M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1",user:"M20 21H4v-2a8 8 0 0 1 16 0ZM12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8",bookmark:"M6 3h12v18l-6-4-6 4Z",history:"M3 11a9 9 0 1 1 3 7M3 4v7h7M12 7v5l4 2",edit:"M4 20l5-1L20 8l-5-5L4 14ZM13 5l5 5",play:"M8 5l12 7-12 7Z",globe:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20",logout:"M10 3H4v18h6M10 12h12m-5-5 5 5-5 5",chevron:"M15 5l-7 7 7 7"};
- return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>;
+function Details() {
+  const [s] = useLoad("show?id=" + encodeURIComponent(id));
+  if (!s || s.failure) return <Loading v={s} />;
+  const list = s.entries.filter((x: Row) => x.kind === "video").map(unpack),
+    m = list.find((x: Row) => x.id === path[3]);
+  return m ? <Watch s={s} m={m} list={list} /> : <Show s={s} list={list} />;
 }
-function ProfileAvatar({value}: {value?: string}) {
- return value === "/api/avatar" ? <img className="profile-avatar-image" src={value} alt=""/> : <>{value || <AccountIcon name="user"/>}</>;
+function AccountIcon({ name }: { name: string }) {
+  const paths: Record<string, string> = {
+    bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
+    home: "M3 10 12 3l9 7v11h-6v-7H9v7H3Z",
+    search: "M21 21l-6-6 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
+    list: "M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1",
+    user: "M20 21H4v-2a8 8 0 0 1 16 0ZM12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8",
+    bookmark: "M6 3h12v18l-6-4-6 4Z",
+    history: "M3 11a9 9 0 1 1 3 7M3 4v7h7M12 7v5l4 2",
+    edit: "M4 20l5-1L20 8l-5-5L4 14ZM13 5l5 5",
+    play: "M8 5l12 7-12 7Z",
+    globe:
+      "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2c-6 6-6 14 0 20M12 2c6 6 6 14 0 20",
+    logout: "M10 3H4v18h6M10 12h12m-5-5 5 5-5 5",
+    chevron: "M15 5l-7 7 7 7",
+  };
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+function ProfileAvatar({ value }: { value?: string }) {
+  return value === "/api/avatar" ? (
+    <img className="profile-avatar-image" src={value} alt="" />
+  ) : (
+    <>{value || <AccountIcon name="user" />}</>
+  );
 }
 function AvatarEditor() {
- const [source,setSource]=state<HTMLImageElement|null>(null), [zoom,setZoom]=state(1), [x,setX]=state(0), [y,setY]=state(0), [busy,setBusy]=state(false);
- const canvas=useRef<HTMLCanvasElement>(null);
- effect(()=>{if(!source || !canvas.current)return; const c=canvas.current.getContext("2d"); if(!c)return; const scale=Math.max(320/source.width,320/source.height)*zoom; const w=source.width*scale,h=source.height*scale; c.fillStyle="#222";c.fillRect(0,0,320,320);c.drawImage(source,(320-w)*(x+1)/2,(320-h)*(y+1)/2,w,h);},[source,zoom,x,y]);
- async function save(remove=false){setBusy(true);try{const body=remove?undefined:await new Promise<Blob|null>(resolve=>canvas.current?.toBlob(resolve,"image/jpeg",.86));if(!remove&&!body)throw Error();const r=await fetch("/api/avatar",{method:"POST",headers:{"Content-Type":remove?"application/json":"image/jpeg"},body:remove?JSON.stringify({remove:true}):body});if(!r.ok)throw Error();location.reload();}catch{toast(error);setBusy(false);}}
- return <div className="avatar-editor"><label>{t("انتخاب عکس پروفایل","Choose profile photo","اختيار صورة الحساب")}<input type="file" accept="image/*" disabled={busy} onChange={async e=>{const file=e.target.files?.[0];if(!file)return; if(file.size>25000000){toast(error);return;}const url=URL.createObjectURL(file);try{const img=new Image();img.src=url;await img.decode();setSource(img);setZoom(1);setX(0);setY(0);}catch{toast(error);}finally{URL.revokeObjectURL(url);}}}/></label>
- {source&&<><canvas ref={canvas} width={320} height={320}/>{[[t("بزرگنمایی","Zoom","تكبير"),zoom,setZoom,1,3],[t("افقی","Horizontal","أفقي"),x,setX,-1,1],[t("عمودی","Vertical","عمودي"),y,setY,-1,1]].map(([label,value,set,min,max])=><label key={String(label)}>{String(label)}<input type="range" min={Number(min)} max={Number(max)} step=".01" value={Number(value)} onChange={e=>(set as (v:number)=>void)(Number(e.target.value))}/></label>)}<button type="button" className="primary" disabled={busy} onClick={()=>save()}>{t("ذخیره عکس","Save photo","حفظ الصورة")}</button></>}
- {me.profile.avatar&&<button type="button" disabled={busy} onClick={()=>save(true)}>{t("حذف عکس","Remove photo","حذف الصورة")}</button>}</div>;
+  const [source, setSource] = state<ImageBitmap | null>(null),
+    [zoom, setZoom] = state(1),
+    [x, setX] = state(0),
+    [y, setY] = state(0),
+    [busy, setBusy] = state(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  effect(() => () => source?.close(), [source]);
+  effect(() => {
+    if (!source || !canvas.current) return;
+    const c = canvas.current.getContext("2d");
+    if (!c) return;
+    const scale = Math.max(320 / source.width, 320 / source.height) * zoom;
+    const w = source.width * scale,
+      h = source.height * scale;
+    c.fillStyle = "#222";
+    c.fillRect(0, 0, 320, 320);
+    c.drawImage(
+      source,
+      ((320 - w) * (x + 1)) / 2,
+      ((320 - h) * (y + 1)) / 2,
+      w,
+      h,
+    );
+  }, [source, zoom, x, y]);
+  async function save(remove = false) {
+    setBusy(true);
+    try {
+      const body = remove
+        ? undefined
+        : await new Promise<Blob | null>((resolve) =>
+            canvas.current?.toBlob(resolve, "image/jpeg", 0.86),
+          );
+      if (!remove && !body) throw Error();
+      const r = await fetch("/api/avatar", {
+        method: "POST",
+        headers: { "Content-Type": remove ? "application/json" : "image/jpeg" },
+        body: remove ? JSON.stringify({ remove: true }) : body,
+      });
+      if (!r.ok) throw Error();
+      location.reload();
+    } catch {
+      toast(error);
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="avatar-editor">
+      <label>
+        {t("انتخاب عکس پروفایل", "Choose profile photo", "اختيار صورة الحساب")}
+        <input
+          type="file"
+          accept="image/*"
+          disabled={busy}
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            if (file.size > 25000000) {
+              toast(error);
+              return;
+            }
+            try {
+              const img = await createImageBitmap(file);
+              setSource(img);
+              setZoom(1);
+              setX(0);
+              setY(0);
+            } catch {
+              toast(error);
+            }
+          }}
+        />
+      </label>
+      {source && (
+        <>
+          <canvas ref={canvas} width={320} height={320} />
+          {[
+            [t("بزرگ‌نمایی", "Zoom", "تكبير"), zoom, setZoom, 1, 3],
+            [t("افقی", "Horizontal", "أفقي"), x, setX, -1, 1],
+            [t("عمودی", "Vertical", "عمودي"), y, setY, -1, 1],
+          ].map(([label, value, set, min, max]) => (
+            <label key={String(label)}>
+              {String(label)}
+              <input
+                type="range"
+                min={Number(min)}
+                max={Number(max)}
+                step=".01"
+                value={Number(value)}
+                onChange={(e) =>
+                  (set as (v: number) => void)(Number(e.target.value))
+                }
+              />
+            </label>
+          ))}
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() => save()}
+          >
+            {t("ذخیرهٔ عکس", "Save photo", "حفظ الصورة")}
+          </button>
+        </>
+      )}
+      {me.profile.avatar && (
+        <button type="button" disabled={busy} onClick={() => save(true)}>
+          {t("حذف عکس", "Remove photo", "حذف الصورة")}
+        </button>
+      )}
+    </div>
+  );
 }
 function Account() {
- const [rows] = useLoad("history"), [catalog] = useLoad("list"), [editing,setEditing] = state(false);
- const settingsRef = useRef<HTMLDivElement>(null);
- effect(()=>{if(!editing)return; const frame=requestAnimationFrame(()=>settingsRef.current?.scrollIntoView({block:"start",behavior:"auto"}));return ()=>cancelAnimationFrame(frame);},[editing]);
- const recent = Array.isArray(rows) ? rows.find((x:Row)=>x.duration>0 && x.pos/x.duration<.96) : null;
- const cover = recent && (recent.cover || (Array.isArray(catalog) && catalog.find((x:Row)=>x.id===recent.show)?.cover));
- return <section className="account-dashboard">
- <div className="account-identity"><button type="button" className="account-avatar" aria-label={t("تغییر عکس پروفایل","Change profile photo","تغيير الصورة")} onClick={()=>setEditing(!editing)}><ProfileAvatar value={me.profile.avatar}/></button><strong>{me.profile.name || me.email.split("@")[0]}</strong><button type="button" className="account-edit" aria-expanded={editing} aria-controls="account-profile-settings" style={{minWidth:44,minHeight:44,touchAction:"manipulation"}} aria-label={t("ویرایش حساب","Edit account","تعديل الحساب")} onClick={()=>setEditing(!editing)}><AccountIcon name="edit"/></button></div>
- {editing && <div id="account-profile-settings" ref={settingsRef} className="account-settings" style={{scrollMarginTop:90}}><button type="button" onClick={()=>setEditing(false)} style={{minHeight:44,touchAction:"manipulation"}}>{t("بستن ویرایش","Close editor","إغلاق التعديل")}</button><AccountSettings/></div>}
- <div className="account-tiles"><a className="account-tile saved" href="/browse?saved=1"><AccountIcon name="bookmark"/><strong>{t("فهرست من","My list","قائمتي")}</strong></a><a className="account-tile history" href="/history"><AccountIcon name="history"/><strong>{t("تاریخچه","History","السجل")}</strong></a></div>
- <div className="account-section-title"><strong>{t("ادامه تماشا","Continue watching","متابعة المشاهدة")}</strong><a href="/history" aria-label={t("تاریخچه","History","السجل")}><AccountIcon name="chevron"/></a></div>
- {recent ? <a className="account-resume" href={"/watch/"+recent.show+"/"+recent.media}><div className="account-thumb"><Art src={cover}/><span><AccountIcon name="play"/></span></div><div><strong>{recent.title}</strong><small>{t("قسمت","Episode","الحلقة")} {recent.ep}</small><progress max={recent.duration} value={recent.pos}/></div></a> : <div className="account-empty">{!rows ? t("در حال بارگذاری…","Loading…","جار التحميل…") : rows.failure ? rows.failure : t("هنوز تماشایی برای ادامه وجود ندارد.","Nothing to resume yet.","لا توجد مشاهدة للمتابعة.")}</div>}
- <div className="account-options">
- <label className="account-option"><AccountIcon name="globe"/><span>{t("زبان سایت","Language","اللغة")}</span><select aria-label="Language" value={lang} onChange={e=>{localStorage.setItem("language",e.target.value);location.reload();}}><option value="fa">فارسی</option><option value="en">English</option><option value="ar">العربية</option></select></label>
- <form method="post" action="/api/logout"><button className="account-option"><AccountIcon name="logout"/><span>{t("خروج از حساب","Sign out","تسجيل الخروج")}</span><AccountIcon name="chevron"/></button></form></div>
-
- </section>;
+  const [rows] = useLoad("history"),
+    [catalog] = useLoad("list"),
+    [editing, setEditing] = state(false);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  effect(() => {
+    if (!editing) return;
+    const frame = requestAnimationFrame(() =>
+      settingsRef.current?.scrollIntoView({ block: "start", behavior: "auto" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [editing]);
+  const recent = Array.isArray(rows)
+    ? rows.find((x: Row) => x.duration > 0 && x.pos / x.duration < 0.96)
+    : null;
+  const cover =
+    recent &&
+    (recent.cover ||
+      (Array.isArray(catalog) &&
+        catalog.find((x: Row) => x.id === recent.show)?.cover));
+  return (
+    <section className="account-dashboard">
+      <div className="account-identity">
+        <button
+          type="button"
+          className="account-avatar"
+          aria-label={t(
+            "تغییر عکس پروفایل",
+            "Change profile photo",
+            "تغيير الصورة",
+          )}
+          onClick={() => setEditing(!editing)}
+        >
+          <ProfileAvatar value={me.profile.avatar} />
+        </button>
+        <strong>{me.profile.name || me.email.split("@")[0]}</strong>
+        <button
+          type="button"
+          className="account-edit"
+          aria-expanded={editing}
+          aria-controls="account-profile-settings"
+          style={{ minWidth: 44, minHeight: 44, touchAction: "manipulation" }}
+          aria-label={t("ویرایش حساب", "Edit account", "تعديل الحساب")}
+          onClick={() => setEditing(!editing)}
+        >
+          <AccountIcon name="edit" />
+        </button>
+      </div>
+      {editing && (
+        <div
+          id="account-profile-settings"
+          ref={settingsRef}
+          className="account-settings"
+          style={{ scrollMarginTop: 90 }}
+        >
+          <button
+            type="button"
+            onClick={() => setEditing(false)}
+            style={{ minHeight: 44, touchAction: "manipulation" }}
+          >
+            {t("بستن ویرایش", "Close editor", "إغلاق التعديل")}
+          </button>
+          <AccountSettings />
+        </div>
+      )}
+      <div className="account-tiles">
+        <a className="account-tile saved" href="/browse?saved=1">
+          <AccountIcon name="bookmark" />
+          <strong>{t("فهرست من", "My list", "قائمتي")}</strong>
+        </a>
+        <a className="account-tile history" href="/history">
+          <AccountIcon name="history" />
+          <strong>{t("تاریخچه", "History", "السجل")}</strong>
+        </a>
+      </div>
+      <div className="account-section-title">
+        <strong>
+          {t("ادامهٔ تماشا", "Continue watching", "متابعة المشاهدة")}
+        </strong>
+        <a href="/history" aria-label={t("تاریخچه", "History", "السجل")}>
+          <AccountIcon name="chevron" />
+        </a>
+      </div>
+      {recent ? (
+        <a
+          className="account-resume"
+          href={"/watch/" + recent.show + "/" + recent.media}
+        >
+          <div className="account-thumb">
+            <Art src={cover} />
+            <span>
+              <AccountIcon name="play" />
+            </span>
+          </div>
+          <div>
+            <strong>{recent.title}</strong>
+            <small>
+              {t("قسمت", "Episode", "الحلقة")} {recent.ep}
+            </small>
+            <progress max={recent.duration} value={recent.pos} />
+          </div>
+        </a>
+      ) : (
+        <div className="account-empty">
+          {!rows
+            ? t("در حال بارگذاری…", "Loading…", "جار التحميل…")
+            : rows.failure
+              ? rows.failure
+              : t(
+                  "هنوز تماشایی برای ادامه وجود ندارد.",
+                  "Nothing to resume yet.",
+                  "لا توجد مشاهدة للمتابعة.",
+                )}
+        </div>
+      )}
+      <div className="account-options">
+        <label className="account-option">
+          <AccountIcon name="globe" />
+          <span>{t("زبان سایت", "Language", "اللغة")}</span>
+          <select
+            aria-label="Language"
+            value={lang}
+            onChange={(e) => {
+              localStorage.setItem("language", e.target.value);
+              location.reload();
+            }}
+          >
+            <option value="fa">فارسی</option>
+            <option value="en">English</option>
+            <option value="ar">العربية</option>
+          </select>
+        </label>
+        <form method="post" action="/api/logout">
+          <button className="account-option">
+            <AccountIcon name="logout" />
+            <span>{t("خروج از حساب", "Sign out", "تسجيل الخروج")}</span>
+            <AccountIcon name="chevron" />
+          </button>
+        </form>
+      </div>
+    </section>
+  );
 }
 function AccountSettings() {
   const [sessions] = useLoad("sessions");
   return (
     <>
       <h2>{me.email}</h2>
-      <AvatarEditor/>
+      <AvatarEditor />
       <form
         className="stack"
         onSubmit={async (e) => {
@@ -727,7 +2413,7 @@ function AccountSettings() {
       >
         <label>
           {t("نام نمایشی", "Name", "الاسم")}
-          <input name="name" type="text" defaultValue={me.profile.name || ""}/>
+          <input name="name" type="text" defaultValue={me.profile.name || ""} />
         </label>
         <button className="primary">{t("ذخیره", "Save", "حفظ")}</button>
       </form>
@@ -784,13 +2470,14 @@ function AccountSettings() {
   );
 }
 function Users() {
-  const [query,setQuery]=state(""); const [filter,setFilter]=state("all");
+  const [query, setQuery] = state("");
+  const [filter, setFilter] = state("all");
   const [users, refresh] = useLoad("admin/users?" + params);
   if (!users || users.failure) return <Loading v={users} />;
   const offset = Number(params.get("offset") || 0);
   return (
     <>
-      <div className="flex">
+      <div className="flex paging">
         {offset > 0 && (
           <a href={"/admin/users?offset=" + (offset - 500)}>قبلی</a>
         )}
@@ -799,59 +2486,85 @@ function Users() {
         )}
       </div>
       {users.length === 0 && <p>کاربری برای نمایش وجود ندارد.</p>}
-      <div className="admin-user-filter"><input placeholder="جست‌وجوی ایمیل" value={query} onChange={e=>setQuery(e.target.value)}/><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">همه کاربران</option><option value="pending">در انتظار تأیید</option><option value="blocked">مسدود</option><option value="active">فعال</option></select></div>
-      <p>در انتظار تأیید در این صفحه: {users.filter((u:Row)=>!u.role&&!u.blocked).length}</p>
-      {users.filter((u:Row)=>String(u.email).toLowerCase().includes(query.toLowerCase())&&(filter==="all"||(filter==="pending"&&!u.role&&!u.blocked)||(filter==="blocked"&&u.blocked)||(filter==="active"&&u.role&&!u.blocked))).map((u: Row) => (
-        <div className="admin-user-card box" key={u.id}>
-          <bdi>{u.email}</bdi>
-          <small>
-            {u.blocked
-              ? "مسدودشده"
-              : u.role === "editor"
-                ? "ویرایشگر"
-                : u.role
-                  ? "عضو"
-                  : "بدون نقش"}
-          </small>
-          {me.email !== u.email && (
-            <>
-              {!u.role && (
+      <div className="admin-user-filter">
+        <input
+          placeholder="جست‌وجوی ایمیل"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <option value="all">همهٔ کاربران</option>
+          <option value="pending">در انتظار تأیید</option>
+          <option value="blocked">مسدود</option>
+          <option value="active">فعال</option>
+        </select>
+      </div>
+      <p>
+        در انتظار تأیید در این صفحه:{" "}
+        {users.filter((u: Row) => !u.role && !u.blocked).length}
+      </p>
+      {users
+        .filter(
+          (u: Row) =>
+            String(u.email).toLowerCase().includes(query.toLowerCase()) &&
+            (filter === "all" ||
+              (filter === "pending" && !u.role && !u.blocked) ||
+              (filter === "blocked" && u.blocked) ||
+              (filter === "active" && u.role && !u.blocked)),
+        )
+        .map((u: Row) => (
+          <div className="admin-user-card box" key={u.id}>
+            <bdi>{u.email}</bdi>
+            <small>
+              {u.blocked
+                ? "مسدودشده"
+                : u.role === "editor"
+                  ? "ویرایشگر"
+                  : u.role
+                    ? "عضو"
+                    : "در انتظار تأیید"}
+            </small>
+            {me.email !== u.email && (
+              <>
+                {!u.role && !u.blocked && (
+                  <button
+                    className="primary"
+                    onClick={async () => {
+                      await api("admin/user", { id: u.id, role: "member" });
+                      toast("عضویت کاربر تأیید شد.");
+                      refresh();
+                    }}
+                  >
+                    تأیید عضویت
+                  </button>
+                )}
                 <button
                   onClick={async () => {
-                    await api("admin/user", { id: u.id, role: "member" });
+                    await api("admin/user", { ...u, blocked: !u.blocked });
                     refresh();
                   }}
                 >
-                  تأیید عضویت
+                  {u.blocked ? "رفع مسدودی" : "مسدود کردن"}
                 </button>
-              )}
-              <button
-                onClick={async () => {
-                  await api("admin/user", { ...u, blocked: !u.blocked });
-                  refresh();
-                }}
-              >
-                {u.blocked ? "رفع مسدودی" : "مسدود کردن"}
-              </button>
-              <button
-                onClick={async () => {
-                  if (confirm("سطح دسترسی تغییر کند؟")) {
-                    await api("admin/user", {
-                      ...u,
-                      role: u.role === "editor" ? "member" : "editor",
-                    });
-                    refresh();
-                  }
-                }}
-              >
-                {u.role === "editor"
-                  ? "لغو دسترسی ویرایش"
-                  : "اعطای دسترسی ویرایش"}
-              </button>
-            </>
-          )}
-        </div>
-      ))}
+                <button
+                  onClick={async () => {
+                    if (confirm("سطح دسترسی تغییر کند؟")) {
+                      await api("admin/user", {
+                        ...u,
+                        role: u.role === "editor" ? "member" : "editor",
+                      });
+                      refresh();
+                    }
+                  }}
+                >
+                  {u.role === "editor"
+                    ? "لغو دسترسی ویرایش"
+                    : "اعطای دسترسی ویرایش"}
+                </button>
+              </>
+            )}
+          </div>
+        ))}
     </>
   );
 }
@@ -868,7 +2581,7 @@ function Editor() {
     aliases: "نام‌های دیگر و مخفف‌ها",
     year: "سال",
     genres: "ژانر",
-    score: "امتیاز",
+    score: "امتیاز از ۱۰۰",
     count: "تعداد قسمت‌ها",
     studio: "استودیو",
     status: "وضعیت",
@@ -886,12 +2599,17 @@ function Editor() {
         className="flex"
         onSubmit={async (e) => {
           e.preventDefault();
-          const query = new URLSearchParams(new FormData(e.currentTarget) as any);
+          const query = new URLSearchParams(
+            new FormData(e.currentTarget) as any,
+          );
           try {
             const found = await api("admin/search?" + query);
             results(found);
-            if (!found.length) toast("نتیجه قطعی پیدا نشد؛ نام دقیق اثر را بررسی کن.");
-          } catch { toast("جست‌وجو ناموفق بود؛ اطلاعات قبلی حفظ شد."); }
+            if (!found.length)
+              toast("نتیجهٔ قطعی پیدا نشد. نام دقیق اثر را بررسی کن.");
+          } catch {
+            toast("جست‌وجو ناموفق بود. اطلاعات قبلی حفظ شد.");
+          }
         }}
       >
         <input name="q" defaultValue={s.name} required />
@@ -902,7 +2620,17 @@ function Editor() {
         <button
           key={i}
           onClick={() => {
-            set(old => ({ ...old, ...Object.fromEntries(Object.entries(x).filter(([,value]) => value != null && value !== "" && (!Array.isArray(value) || value.length > 0))) }));
+            set((old) => ({
+              ...old,
+              ...Object.fromEntries(
+                Object.entries(x).filter(
+                  ([, value]) =>
+                    value != null &&
+                    value !== "" &&
+                    (!Array.isArray(value) || value.length > 0),
+                ),
+              ),
+            }));
             results([]);
           }}
         >
@@ -1069,7 +2797,7 @@ function Editor() {
           );
         },
       )}
-      {s.entries.map((x: Row) => {
+      {s.entries.map(unpack).map((x: Row) => {
         const marks =
           s.marks.find((a: Row) => a.season === x.season && a.ep === x.ep) ||
           {};
@@ -1100,6 +2828,27 @@ function Editor() {
                   return toast(
                     "زمان پایان تیتراژ آغازین باید بعد از زمان شروع آن باشد.",
                   );
+                if (
+                  x.kind === "video" &&
+                  (data.caption ||
+                    data.summary ||
+                    data.thumbnail ||
+                    data.runtime)
+                ) {
+                  data.descr =
+                    "OKIMA1:" +
+                    JSON.stringify([
+                      data.descr || "",
+                      data.caption.trim(),
+                      data.summary.trim(),
+                      data.thumbnail,
+                      data.runtime,
+                    ]);
+                  if (data.descr.length > 2000)
+                    return toast(
+                      "حجم اطلاعات قسمت زیاد است. متن را کوتاه‌تر کن.",
+                    );
+                }
                 await api("admin/media", { ...data, id: x.id });
                 if (x.kind === "video")
                   await api("admin/marks", { ...data, id });
@@ -1130,7 +2879,8 @@ function Editor() {
                   />
                 </label>
               ))}
-              <button>ذخیرهٔ فایل</button>
+              {x.kind === "video" && <EpisodeFields file={x} />}
+              <button className="primary">ذخیرهٔ فایل</button>
             </form>
           </details>
         );
@@ -1138,33 +2888,92 @@ function Editor() {
     </>
   );
 }
-function AdminNavigation(){
- const tab=params.get("tab")||"dashboard";
- const links=[["/admin","داشبورد","home"],["/admin?tab=content","انیمه‌ها","list"],["/admin?tab=drive","گوگل درایو","history"],["/admin?tab=reports","گزارش‌ها","list"]];
- if(me.role==="owner")links.splice(1,0,["/admin/users","کاربران","user"]);
- return <aside className="admin-sidebar"><strong>پنل مدیریت</strong>{links.map(([url,label,icon])=><button type="button" key={url} className={(id==="users"?url==="/admin/users":!id&&(url==="/admin"?tab==="dashboard":url.endsWith("="+tab)))?"admin-active":""} onClick={()=>location.assign(url)}><AccountIcon name={icon}/>{label}</button>)}</aside>;
+function AdminNavigation() {
+  const tab = params.get("tab") || "dashboard";
+  const links = [
+    ["/admin", "داشبورد", "home"],
+    ["/admin?tab=content", "انیمه‌ها", "list"],
+    ["/admin?tab=drive", "گوگل درایو", "history"],
+    ["/admin?tab=reports", "گزارش‌ها", "list"],
+  ];
+  if (me.role === "owner")
+    links.splice(1, 0, ["/admin/users", "کاربران", "user"]);
+  return (
+    <aside className="admin-sidebar">
+      <strong>پنل مدیریت</strong>
+      {links.map(([url, label, icon]) => (
+        <button
+          type="button"
+          key={url}
+          className={
+            (
+              id === "users"
+                ? url === "/admin/users"
+                : !id &&
+                  (url === "/admin"
+                    ? tab === "dashboard"
+                    : url.endsWith("=" + tab))
+            )
+              ? "admin-active"
+              : ""
+          }
+          onClick={() => location.assign(url)}
+        >
+          <AccountIcon name={icon} />
+          {label}
+        </button>
+      ))}
+    </aside>
+  );
 }
 function Admin() {
+  const [syncing, setSyncing] = state(false);
   const [stats, refresh] = useLoad("admin/stats"),
     [selected, pick] = state<string[]>([]),
     [rows, reload] = useLoad("admin/list?" + params);
-  const tab=params.get("tab")||"dashboard";
-  if (id === "users") return <><h1>مدیریت کاربران</h1><Users /></>;
+  const tab = params.get("tab") || "dashboard";
+  if (id === "users")
+    return (
+      <>
+        <h1>مدیریت کاربران</h1>
+        <Users />
+      </>
+    );
   if (id) return <Editor />;
   if (!stats || stats.failure || !rows || rows.failure)
     return <Loading v={stats?.failure ? stats : rows} />;
   return (
     <>
       <div className="admin-heading">
-        <div><small>OKIMA / ADMIN</small><h1>{({dashboard:"داشبورد",content:"مدیریت انیمه‌ها",drive:"گوگل درایو",reports:"گزارش فعالیت‌ها"} as Record<string,string>)[tab]||"داشبورد"}</h1></div>
+        <div>
+          <small>OKIMA ADMIN</small>
+          <h1>
+            {(
+              {
+                dashboard: "داشبورد",
+                content: "مدیریت انیمه‌ها",
+                drive: "گوگل درایو",
+                reports: "گزارش فعالیت‌ها",
+              } as Record<string, string>
+            )[tab] || "داشبورد"}
+          </h1>
+        </div>
         <button
+          className="primary"
+          disabled={syncing}
           onClick={async () => {
-            await api("admin/sync", {});
-            refresh();
-            reload();
+            setSyncing(true);
+            try {
+              await api("admin/sync", {});
+              refresh();
+              reload();
+              toast("درخواست همگام‌سازی ثبت شد.");
+            } finally {
+              setSyncing(false);
+            }
           }}
         >
-          همگام‌سازی درایو
+          {syncing ? "در حال ثبت درخواست…" : "همگام‌سازی درایو"}
         </button>
       </div>
       <div className="admin-metrics">
@@ -1172,7 +2981,7 @@ function Admin() {
           shows: "عنوان",
           files: "فایل",
           users: "کاربر",
-          plays: "رکورد تماشا",
+          plays: "سابقهٔ تماشا",
           pending: "در صف",
           bytes: "گیگابایت",
         }).map(([k, label]) => (
@@ -1186,210 +2995,295 @@ function Admin() {
           </div>
         ))}
       </div>
-      {(tab==="dashboard"||tab==="drive")&&<details className="admin-panel" open>
-        <summary>صف پردازش و خطاها</summary>
-        {!stats.jobs.length && <p>صف پردازش خالی است.</p>}
-        {stats.jobs.map((j: Row) => (
-          <p key={j.id}>
-            {j.task === "scan"
-              ? "بررسی پوشه"
-              : j.task === "meta"
-                ? "دریافت اطلاعات"
-                : "بررسی فایل"}{" "}
-            · شناسهٔ {j.id} · تعداد تلاش ناموفق: {j.tries}{" "}
-            {j.error && (
-              <bdi>
-                {j.error === "Manual review" ? "نیاز به بررسی دستی" : j.error}
-              </bdi>
-            )}{" "}
-            {j.error && (
+      {(tab === "dashboard" || tab === "drive") && (
+        <details className="admin-panel" open>
+          <summary>صف پردازش و خطاها</summary>
+          {!stats.jobs.length && <p>صف پردازش خالی است.</p>}
+          {stats.jobs.map((j: Row) => (
+            <p key={j.id}>
+              {j.task === "scan"
+                ? "بررسی پوشه"
+                : j.task === "meta"
+                  ? "دریافت اطلاعات"
+                  : "بررسی فایل"}{" "}
+              · شناسهٔ {j.id} · تعداد تلاش ناموفق: {j.tries}{" "}
+              {j.error && (
+                <bdi>
+                  {j.error === "Manual review" ? "نیاز به بررسی دستی" : j.error}
+                </bdi>
+              )}{" "}
+              {j.error && (
+                <button
+                  onClick={async () => {
+                    await api("admin/retry", { id: j.id });
+                    refresh();
+                  }}
+                >
+                  تلاش دوباره
+                </button>
+              )}
+            </p>
+          ))}
+        </details>
+      )}
+      {(tab === "dashboard" || tab === "reports" || tab === "drive") && (
+        <details className="admin-panel" open={tab !== "dashboard"}>
+          <summary>فایل‌های تکراری و گزارش فعالیت‌ها</summary>
+          {!stats.duplicates.length && <p>فایل تکراری پیدا نشد.</p>}
+          {stats.duplicates.map((x: Row, i: number) => (
+            <p key={i}>
+              {x.name} ×{x.n}
+            </p>
+          ))}
+          {stats.logs.map((x: Row, i: number) => (
+            <p key={i} dir="ltr">
+              {new Date(x.stamp).toLocaleString()} {x.actor} {x.action}{" "}
+              {x.detail}
+            </p>
+          ))}
+        </details>
+      )}
+      {(tab === "dashboard" || tab === "content") && (
+        <section className="admin-panel">
+          <h2>کتابخانهٔ انیمه</h2>
+          <form className="flex">
+            <input type="hidden" name="tab" value={tab} />
+            <input
+              name="q"
+              placeholder="جست‌وجو"
+              defaultValue={params.get("q") || ""}
+            />
+            <label>
+              <input
+                type="checkbox"
+                name="draft"
+                defaultChecked={params.has("draft")}
+              />{" "}
+              پیش‌نویس
+            </label>
+            <button>فیلتر</button>
+          </form>
+          <div className="flex">
+            {[true, false].map((hidden) => (
               <button
+                key={+hidden}
+                disabled={!selected.length}
                 onClick={async () => {
-                  await api("admin/retry", { id: j.id });
-                  refresh();
+                  await api("admin/bulk", { ids: selected, hidden });
+                  pick([]);
+                  reload();
                 }}
               >
-                تلاش دوباره
+                {hidden ? "مخفی کردن" : "انتشار گروهی"} ({selected.length})
               </button>
-            )}
-          </p>
-        ))}
-      </details>}
-      {(tab==="dashboard"||tab==="reports"||tab==="drive")&&<details className="admin-panel" open={tab!=="dashboard"}>
-        <summary>فایل‌های تکراری و گزارش فعالیت‌ها</summary>
-        {!stats.duplicates.length && <p>فایل تکراری پیدا نشد.</p>}
-        {stats.duplicates.map((x: Row, i: number) => (
-          <p key={i}>
-            {x.name} ×{x.n}
-          </p>
-        ))}
-        {stats.logs.map((x: Row, i: number) => (
-          <p key={i} dir="ltr">
-            {new Date(x.stamp).toLocaleString()} {x.actor} {x.action} {x.detail}
-          </p>
-        ))}
-      </details>}
-      {(tab==="dashboard"||tab==="content")&&<section className="admin-panel"><h2>کتابخانه انیمه</h2><form className="flex">
-        <input type="hidden" name="tab" value={tab}/>
-        <input
-          name="q"
-          placeholder="جست‌وجو"
-          defaultValue={params.get("q") || ""}
-        />
-        <label>
-          <input
-            type="checkbox"
-            name="draft"
-            defaultChecked={params.has("draft")}
-          />{" "}
-          پیش‌نویس
-        </label>
-        <button>فیلتر</button>
-      </form>
-      <div className="flex">
-        {[true, false].map((hidden) => (
-          <button
-            key={+hidden}
-            disabled={!selected.length}
-            onClick={async () => {
-              await api("admin/bulk", { ids: selected, hidden });
-              pick([]);
-              reload();
-            }}
-          >
-            {hidden ? "مخفی کردن" : "انتشار گروهی"} ({selected.length})
-          </button>
-        ))}
-      </div>
-      {rows.map((s: Row) => (
-        <div className="admin-show box" key={s.id}>
-          <Art src={s.cover}/>
-          <input
-            aria-label={s.name}
-            type="checkbox"
-            checked={selected.includes(s.id)}
-            onChange={(e) =>
-              pick(
-                e.target.checked
-                  ? [...selected, s.id]
-                  : selected.filter((x) => x !== s.id),
-              )
-            }
-          />
-          <a href={"/admin/" + s.id}>
-            <bdi>{s.title}</bdi> · {s.hidden ? "پیش‌نویس" : "منتشرشده"}　←
-            ویرایش
-          </a>
-        </div>
-      ))}
-      <div className="flex">
-        {[-24, 24].map((n) => (
-          <button
-            key={n}
-            disabled={n < 0 ? !Number(params.get("offset")) : rows.length < 24}
-            onClick={() => {
-              params.set("offset", String(Number(params.get("offset")) + n));
-              go("/admin?" + params);
-            }}
-          >
-            {n < 0 ? "قبلی" : "بعدی"}
-          </button>
-        ))}
-      </div></section>}
+            ))}
+          </div>
+          {rows.map((s: Row) => (
+            <div className="admin-show box" key={s.id}>
+              <Art src={s.cover} />
+              <input
+                aria-label={s.name}
+                type="checkbox"
+                checked={selected.includes(s.id)}
+                onChange={(e) =>
+                  pick(
+                    e.target.checked
+                      ? [...selected, s.id]
+                      : selected.filter((x) => x !== s.id),
+                  )
+                }
+              />
+              <a href={"/admin/" + s.id}>
+                <bdi>{s.title}</bdi> · {s.hidden ? "پیش‌نویس" : "منتشرشده"}　←
+                ویرایش
+              </a>
+            </div>
+          ))}
+          <div className="flex">
+            {[-24, 24].map((n) => (
+              <button
+                key={n}
+                disabled={
+                  n < 0 ? !Number(params.get("offset")) : rows.length < 24
+                }
+                onClick={() => {
+                  params.set(
+                    "offset",
+                    String(Number(params.get("offset")) + n),
+                  );
+                  go("/admin?" + params);
+                }}
+              >
+                {n < 0 ? "قبلی" : "بعدی"}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
     </>
+  );
+}
+function Brand() {
+  return (
+    <span className="logo" dir="ltr">
+      <span className="brand-icon">
+        <PlayerIcon name="play" />
+      </span>
+      Okima
+    </span>
+  );
+}
+function Language() {
+  return (
+    <select
+      aria-label="Language"
+      value={lang}
+      onChange={(e) => {
+        localStorage.setItem("language", e.target.value);
+        location.reload();
+      }}
+    >
+      <option value="fa">FA</option>
+      <option value="en">EN</option>
+      <option value="ar">AR</option>
+    </select>
+  );
+}
+function Header() {
+  const [alerts] = useLoad(page === "alerts" ? "" : "alerts");
+  const current =
+    page === "browse" && params.has("saved")
+      ? "/browse?saved=1"
+      : ["watch", "anime"].includes(page)
+        ? "/"
+        : location.pathname;
+  const search = t("جست‌وجو", "Explore", "بحث"),
+    account = t("حساب من", "Account", "حسابي"),
+    news = t("اعلان‌ها", "Alerts", "إشعارات");
+  return (
+    <header className="site-head" dir="ltr">
+      <a href="/">
+        <Brand />
+      </a>
+      <nav>
+        {[
+          ["/", t("خانه", "Home", "الرئيسية"), "home"],
+          ["/browse", search, "search"],
+          ["/browse?saved=1", t("فهرست من", "My list", "قائمتي"), "bookmark"],
+          ["/history", t("تاریخچه", "History", "السجل"), "history"],
+          ["/account", account, "user"],
+        ].map(([url, label, icon]) => (
+          <a
+            key={url}
+            href={url}
+            className={url === current ? "active" : ""}
+            aria-current={url === current ? "page" : undefined}
+          >
+            <AccountIcon name={icon} />
+            {label}
+          </a>
+        ))}
+      </nav>
+      <form
+        className="quick"
+        dir={direction}
+        role="search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          go(
+            "/browse?q=" +
+              encodeURIComponent(
+                String(new FormData(e.currentTarget).get("term") || "").trim(),
+              ),
+          );
+        }}
+      >
+        <button aria-label={search}>
+          <AccountIcon name="search" />
+        </button>
+        <input
+          type="search"
+          name="term"
+          aria-label={search}
+          placeholder={t("جست‌وجوی انیمه…", "Search anime…", "ابحث عن أنمي…")}
+        />
+      </form>
+      <a
+        href="/alerts"
+        className={"bell-link" + (alerts?.length ? " dot" : "")}
+        aria-label={news}
+        title={news}
+      >
+        <AccountIcon name="bell" />
+      </a>
+      <a
+        href="/account"
+        className="header-avatar"
+        aria-label={account}
+        title={account}
+      >
+        <ProfileAvatar value={me.profile.avatar} />
+      </a>
+    </header>
+  );
+}
+function Welcome({ pending = false }) {
+  return (
+    <main className="owner welcome">
+      <section>
+        <Brand />
+        <h1>
+          {pending
+            ? t("در انتظار تأیید مدیر", "Awaiting approval", "بانتظار الموافقة")
+            : t("ورود به اوکیما", "Welcome to Okima", "مرحبًا بك في أوكيما")}
+        </h1>
+        {pending ? (
+          <>
+            <p>
+              {t(
+                "درخواست عضویتت ثبت شد. بعد از تأیید مدیر می‌تونی وارد بشی.",
+                "Your request has been received. Sign in again after approval.",
+                "تم استلام طلبك. سجّل الدخول بعد موافقة المسؤول.",
+              )}
+            </p>
+            <form method="post" action="/api/logout">
+              <button>{t("خروج", "Sign out", "خروج")}</button>
+            </form>
+          </>
+        ) : (
+          <>
+            <p>
+              {t(
+                "برای ورود یا ساخت حساب، با گوگل ادامه بده.",
+                "Sign in or create an account with Google.",
+                "سجّل الدخول أو أنشئ حسابًا باستخدام Google.",
+              )}
+            </p>
+            <a className="primary" href="/api/login">
+              <strong dir="ltr">G</strong>
+              {t(
+                "ادامه با گوگل",
+                "Continue with Google",
+                "المتابعة باستخدام Google",
+              )}
+            </a>
+          </>
+        )}
+        <Language />
+      </section>
+    </main>
   );
 }
 function App() {
   const [user] = useLoad("me");
   if (!user || user.failure) return <Loading v={user} />;
-  if (user.pending)
-    return (
-      <main>
-        <h2>
-          {t(
-            "حسابت در انتظار تأیید مدیر است.",
-            "Your account is awaiting administrator approval.",
-            "حسابك بانتظار موافقة المسؤول.",
-          )}
-        </h2>
-        <form method="post" action="/api/logout">
-          <button>{t("خروج", "Sign out", "تسجيل الخروج")}</button>
-        </form>
-      </main>
-    );
+  if (user.pending || !user.email) return <Welcome pending={user.pending} />;
   me = user;
   return (
     <>
-      <header className={page === "account" ? "account-header" : ""}>
-        <a className="logo" href="/" dir="ltr">
-          <img src="/icon192.png" alt="" />
-          Okima
-        </a>
-        {user.email && (
-          <nav className={page === "account" ? "account-nav" : ""}>
-            {[
-              ["/", t("خانه", "Home", "الرئيسية")],
-              ["/browse", t("جست‌وجو", "Explore", "بحث")],
-              ["/browse?saved=1", t("فهرست من", "My list", "قائمتي")],
-              ["/history", t("تاریخچه", "History", "السجل")],
-              ["/alerts", t("اعلان‌ها", "Alerts", "إشعارات")],
-              ["/account", t("پروفایل", "Profile", "الملف الشخصي")],
-            ].map(([url, label]) => (
-              <a
-                className={
-                  (page === "browse"
-                    ? params.has("saved")
-                      ? "/browse?saved=1"
-                      : "/browse"
-                    : location.pathname) === url
-                    ? "active"
-                    : ""
-                }
-                key={url}
-                href={url}
-              >
-                <span className="account-nav-icon"><AccountIcon name={url === "/" ? "home" : url === "/browse" ? "search" : url === "/account" ? "user" : url === "/history" ? "history" : url === "/alerts" ? "bell" : "bookmark"}/></span>{label}
-              </a>
-            ))}
-          </nav>
-        )}
-        <select
-          aria-label="Language"
-          value={lang}
-          onChange={(e) => {
-            localStorage.setItem("language", e.target.value);
-            location.reload();
-          }}
-        >
-          <option value="fa">FA</option>
-          <option value="en">EN</option>
-          <option value="ar">AR</option>
-        </select>
-
-        {user.email && (
-          <a href="/account">
-            <span className="header-avatar"><ProfileAvatar value={user.profile.avatar}/></span>{" "}
-            {user.profile.name || t("حساب من", "Account", "الحساب")}
-          </a>
-        )}
-      </header>
+      <Header />
       <main>
-        {!user.email ? (
-          <section className="hero">
-            <Art hero />
-            <div>
-              <b>OKIMA / 03</b>
-              <h1>{t("آرشیو انیمه", "Anime library", "مكتبة الأنمي")}</h1>
-              <a className="primary" href="/api/login">
-                {t(
-                  "ورود با گوگل",
-                  "Sign in with Google",
-                  "تسجيل الدخول عبر Google",
-                )}
-              </a>
-            </div>
-          </section>
-        ) : page === "account" ? (
+        {page === "account" ? (
           <Account />
         ) : page === "browse" ? (
           <Catalog />
@@ -1454,10 +3348,7 @@ function AdminPage() {
             }
           }}
         >
-          <div className="logo" dir="ltr">
-            <img src="/icon192.png" alt="" />
-            Okima
-          </div>
+          <Brand />
           <h2>ورود به پنل مدیریت</h2>
           <label>
             نام کاربری
@@ -1494,9 +3385,8 @@ function AdminPage() {
   return (
     <>
       <header className="office">
-        <a className="logo" href="/admin" dir="ltr">
-          <img src="/icon192.png" alt="" />
-          Okima
+        <a href="/admin">
+          <Brand />
         </a>
         <a href="/">سایت</a>
         {session.role === "owner" ? (
@@ -1515,7 +3405,10 @@ function AdminPage() {
         )}
       </header>
       <main className="admin-shell">
-        <AdminNavigation/><section className="admin-workspace"><Admin /></section>
+        <AdminNavigation />
+        <section className="admin-workspace">
+          <Admin />
+        </section>
       </main>
       <aside id="notice" role="status" />
     </>
