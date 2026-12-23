@@ -393,3 +393,25 @@ test("Persian and Arabic numerals in filters and filenames", async () => {
 });
 test("guest user management response matches smoke test", async () =>
   assert.equal((await make().req("admin/users", undefined, "")).status, 403));
+test('Kitsu artwork can be saved', async () => {
+  const l = make();
+  const banner = 'https://media.kitsu.app/anime/cover_images/10879/large.jpg';
+  assert.equal(art(banner), banner);
+  assert.equal((await l.req('admin/save',{id:'s0',title:'Dragon Ball Super',banner},'100')).status,200);
+});
+test('Repeated Drive folder and new episode preserve published show', async () => {
+  const {db,env}=local();
+  const folder={id:'sub01',name:'Series',mimeType:'application/vnd.google-apps.folder'};
+  let files=[{id:'vid01',name:'S01E01.mp4'}];
+  globalThis.fetch=async url=>Response.json(url.includes('/token')?{access_token:'test',expires_in:3600}:{files:url.includes('root01')?[folder,folder]:files});
+  await start(env,db); await start(env,db);
+  for(let n=0;n<10 && await tick(env,db);n++){}
+  const show=await db.one('SELECT id FROM shows');
+  await db.run('UPDATE shows SET hidden=0 WHERE id=?',show.id);
+  files.push({id:'vid02',name:'S01E02.mp4'});
+  await start(env,db);
+  for(let n=0;n<10 && await tick(env,db);n++){}
+  assert.equal((await db.one('SELECT count(*) n FROM shows')).n,1);
+  assert.equal((await db.one('SELECT count(*) n FROM media WHERE show=? AND active=1',show.id)).n,2);
+  assert.equal((await db.one('SELECT hidden FROM shows WHERE id=?',show.id)).hidden,0);
+});
