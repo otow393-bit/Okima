@@ -425,6 +425,7 @@ async function route(req, env) {
     )
       return json({}, 400);
     if (b.action === "remove" || b.action === "logoutAll") {
+      if (b.action === "remove") await ensureStats(db);
       await db.run(
         "DELETE FROM devices WHERE k IN (SELECT key FROM sessions WHERE member=?)",
         uid,
@@ -603,6 +604,7 @@ async function route(req, env) {
     );
   }
   if (p === "/api/stats" && !post) {
+    await ensureStats(db);
     // One row per episode: several versions of an episode count once.
     const w="WITH w AS (SELECT m.show,m.season,m.ep,max(max(h.pos,coalesce(v.best,0))) best,max(coalesce(v.done,0) OR h.pos>=h.duration*0.96) done,max(h.stamp) stamp FROM history h JOIN media m ON m.id=h.media LEFT JOIN seen v ON v.uid=h.uid AND v.media=h.media WHERE h.uid=? AND m.kind='video' GROUP BY m.show,m.season,m.ep) ";
     const totals=await db.one(w+"SELECT coalesce(sum(best),0) seconds,coalesce(sum(done),0) episodes FROM w",uid);
@@ -679,6 +681,7 @@ async function route(req, env) {
       if(b.at!=null && (!Number.isFinite(b.at)||b.at<currentTime-7*86400000||b.at>currentTime+300000))
         return json({},400);
       const stamp=b.at==null?currentTime:Math.min(currentTime,Math.trunc(b.at));
+      await ensureStats(db).catch(()=>{});
       await db.run(
         "INSERT INTO history(uid,media,pos,duration,stamp) VALUES(?,?,?,?,?) ON CONFLICT(uid,media) DO UPDATE SET pos=excluded.pos,duration=excluded.duration,stamp=excluded.stamp WHERE excluded.stamp>=history.stamp",
         uid,id,Math.min(b.pos,b.duration),b.duration,stamp
@@ -690,7 +693,7 @@ async function route(req, env) {
       return ok();
     }
     if(b.download&&uid&&m.kind==="video")
-      try{await db.run("INSERT INTO downloads VALUES(?,?,1,?) ON CONFLICT(uid,media) DO UPDATE SET n=n+1,stamp=excluded.stamp",uid,id,now());}catch{}
+      try{await ensureStats(db);await db.run("INSERT INTO downloads VALUES(?,?,1,?) ON CONFLICT(uid,media) DO UPDATE SET n=n+1,stamp=excluded.stamp",uid,id,now());}catch{}
     const t = uuid();
     await db.run(
       "INSERT INTO tickets SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM media WHERE id=?)",
@@ -908,6 +911,19 @@ async function route(req, env) {
 }
 import { database, start, tick, uuid, norm, now, enqueue, removeShow, scanStatus, addNewFiles } from "./sync.mjs";
 import { stream } from "./stream.mjs";
+// The statistics tables are created on first use, so upgrading needs no manual SQL step.
+const statsReady = new WeakSet();
+async function ensureStats(db) {
+  if (statsReady.has(db.binding)) return;
+  try {
+    await db.one("SELECT (SELECT 1 FROM seen LIMIT 1),(SELECT 1 FROM downloads LIMIT 1)");
+  } catch {
+    await db.run("CREATE TABLE IF NOT EXISTS seen(uid TEXT,media TEXT,best REAL,done INTEGER,PRIMARY KEY(uid,media))");
+    await db.run("CREATE TABLE IF NOT EXISTS downloads(uid TEXT,media TEXT,n INTEGER,stamp INTEGER,PRIMARY KEY(uid,media))");
+    await db.run("INSERT OR IGNORE INTO seen SELECT uid,media,pos,pos>=duration*0.96 FROM history");
+  }
+  statsReady.add(db.binding);
+}
 export default {
   async fetch(req, env) {
     try {
