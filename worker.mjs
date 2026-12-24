@@ -683,14 +683,14 @@ async function route(req, env) {
         "INSERT INTO history(uid,media,pos,duration,stamp) VALUES(?,?,?,?,?) ON CONFLICT(uid,media) DO UPDATE SET pos=excluded.pos,duration=excluded.duration,stamp=excluded.stamp WHERE excluded.stamp>=history.stamp",
         uid,id,Math.min(b.pos,b.duration),b.duration,stamp
       );
-      await db.run(
+      try{await db.run(
         "INSERT INTO seen VALUES(?,?,?,?) ON CONFLICT(uid,media) DO UPDATE SET best=max(best,excluded.best),done=max(done,excluded.done)",
         uid,id,Math.min(b.pos,b.duration),b.pos>=b.duration*0.96?1:0
-      ).catch(()=>{});
+      );}catch{}
       return ok();
     }
     if(b.download&&uid&&m.kind==="video")
-      await db.run("INSERT INTO downloads VALUES(?,?,1,?) ON CONFLICT(uid,media) DO UPDATE SET n=n+1,stamp=excluded.stamp",uid,id,now()).catch(()=>{});
+      try{await db.run("INSERT INTO downloads VALUES(?,?,1,?) ON CONFLICT(uid,media) DO UPDATE SET n=n+1,stamp=excluded.stamp",uid,id,now());}catch{}
     const t = uuid();
     await db.run(
       "INSERT INTO tickets SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM media WHERE id=?)",
