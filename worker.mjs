@@ -34,6 +34,27 @@ async function requestJSON(url, opts) {
   return r.json();
 }
 const random = () => crypto.randomUUID() + crypto.randomUUID();
+// Owner-controlled sign-in wall. A missing table or row means sign-in is
+// required, so the site stays closed until the owner opens it from the panel.
+async function loginRequired(db) {
+  try {
+    const row = await db.one("SELECT value FROM app_settings WHERE k='require_login'");
+    return row?.value !== "0";
+  } catch (e) {
+    if (/no such table/i.test(String(e?.message))) return true;
+    throw e;
+  }
+}
+async function saveLoginRequired(db, on) {
+  await db.run("CREATE TABLE IF NOT EXISTS app_settings(k TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  await db.run("INSERT OR REPLACE INTO app_settings VALUES('require_login',?)", on ? "1" : "0");
+}
+// The only routes open to a visitor without an account while the site is open.
+// Personal account and management routes are never on this list.
+const guestRoute = (p) =>
+  ["/api/list", "/api/search", "/api/genres", "/api/show", "/api/ticket"].includes(p) ||
+  p.startsWith("/api/play/") ||
+  p.startsWith("/api/image/");
 async function digest(key) {
   const bytes = await crypto.subtle.digest(
     "SHA-256",
@@ -102,7 +123,9 @@ async function route(req, env) {
     (!post || req.headers.get("Origin") !== env.ORIGIN)
   )
     return json({}, 403);
-  if (p === "/api/telegram/login") return telegramLogin(req,env,db,sid);
+  if (p === "/api/telegram/login")
+    // An open site has no approval queue for Mini App visitors either.
+    return telegramLogin(req, (await loginRequired(db)) ? env : { ...env, MEMBERS_ONLY: "off" }, db, sid);
   if (p === "/api/telegram/config" && !post) return json(await telegramConfig(env,db));
   if (
     p === "/api/mirror" &&
@@ -229,8 +252,9 @@ async function route(req, env) {
         .first()
     : null;
 
-  const uid = owner ? "owner:local" : user?.id,
-    key = sid ? await digest(sid) : "";
+  const uid = owner ? "owner:local" : (user?.id ?? null),
+    // Playback tickets are bound to the session; guests share the "guest" binding.
+    key = !uid ? "guest" : sid ? await digest(sid) : "";
   const membership = user
     ? await db.one("SELECT role FROM roles WHERE id=?", user.id)
     : null;
@@ -256,11 +280,13 @@ async function route(req, env) {
     env.MEMBERS_ONLY === "on" &&
     !owner &&
     !membership &&
-    uid !== env.ADMIN_SUB
+    uid !== env.ADMIN_SUB &&
+    (await loginRequired(db))
   )
     return p === "/api/me" ? json({ pending: true, telegram: telegramMe }) : json({}, 403);
   if (p === "/api/me")
     return json({
+      guest: !uid && !(await loginRequired(db)),
       email: user?.email,
       telegram: telegramMe,
       telegramEnabled: !!env.TELEGRAM_BOT_TOKEN,
@@ -275,7 +301,8 @@ async function route(req, env) {
           )
         : null,
     });
-  if (!uid) return json({}, 401);
+  if (!uid && (!guestRoute(p) || (await loginRequired(db))))
+    return json({}, 401);
   if (p.startsWith("/api/play/")) return stream(req, env, db, key, p);
   if (p.startsWith("/api/image/")) {
     if (/^(avatar|profile-cover):/.test(p.split("/").pop())) return json({}, 404);
@@ -297,9 +324,10 @@ async function route(req, env) {
     (
       await db.one(
         "INSERT INTO limits VALUES(?,1) ON CONFLICT(k) DO UPDATE SET n=n+1 RETURNING n",
-        Math.floor(now() / 60000) + ":" + uid,
+        // Guests are limited per IP, with more room for shared mobile addresses.
+        Math.floor(now() / 60000) + ":" + (uid || "guest:" + (req.headers.get("CF-Connecting-IP") || "local")),
       )
-    ).n > 180
+    ).n > (uid ? 180 : 600)
   )
     return json({}, 429);
 
@@ -550,7 +578,8 @@ async function route(req, env) {
         await discover({
           db,
           env,
-          uid,
+          // All guests share one AI search quota, which protects the Gemini key.
+          uid: uid || "guest",
           query,
           smart,
           cacheId: smart ? await digest(JSON.stringify([uid, query])) : "",
@@ -692,6 +721,18 @@ async function route(req, env) {
         console.warn("Metadata lookup:", String(e));
         return json({ error: "Metadata providers unavailable" }, 503);
       }
+    }
+    if (p === "/api/admin/access") {
+      if (!owner) return json({}, 403);
+      if (post) {
+        if (typeof b.requireLogin !== "boolean") return json({}, 400);
+        await saveLoginRequired(db, b.requireLogin);
+        await db.run("INSERT INTO audit VALUES(?,?,?,?)", now(), uid, p, b.requireLogin ? "on" : "off");
+      }
+      return json({
+        requireLogin: await loginRequired(db),
+        approval: env.MEMBERS_ONLY === "on",
+      });
     }
     if (!post) return json({}, 404);
     if (p !== "/api/admin/sync-step") await log();

@@ -1069,7 +1069,7 @@ function Watch({ s, m, list }: any) {
     let lastSaved=-1, lastQueued=-1, lastStamp=0, attempted=false;
     const account=String(me.historyKey||"");
     const persist = (force=false) => {
-      if(!Number.isFinite(v.duration)||v.duration<=0||v.currentTime<=0||
+      if(!account||!Number.isFinite(v.duration)||v.duration<=0||v.currentTime<=0||
          (!attempted&&!force))return;
       const pos=Math.min(v.duration,v.currentTime);
       if((lastQueued>0&&Math.abs(lastQueued-pos)<0.25) || (!force&&Math.abs(lastSaved-pos)<1))return;
@@ -2505,6 +2505,7 @@ function Show({
               disabled={working}
               aria-pressed={saved}
               onClick={async () => {
+                if (me.guest) return go("/account");
                 busy(true);
                 try {
                   await api("favorite", { id: s.id, on: !saved });
@@ -3467,6 +3468,47 @@ function AdminNavigation() {
     </aside>
   );
 }
+// Owner switch: require an account to enter, or open the site to everyone.
+function AccessSwitch() {
+  const [data] = useLoad("admin/access");
+  const [choice, setChoice] = state<boolean | null>(null),
+    [busy, setBusy] = state(false);
+  if (!data || data.failure) return <Loading v={data} />;
+  const on: boolean = choice ?? data.requireLogin;
+  async function change(next: boolean) {
+    setBusy(true);
+    try {
+      setChoice((await api("admin/access", { requireLogin: next })).requireLogin);
+      toast(next ? "ورود با حساب فعال شد." : "سایت برای همه باز شد.");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "ذخیره نشد؛ دوباره تلاش کنید.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="admin-panel">
+      <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <strong>احراز کاربر برای ورود</strong>
+        <input
+          type="checkbox"
+          role="switch"
+          className="account-switch"
+          style={{ width: 44, height: 24, flex: "0 0 44px" }}
+          checked={on}
+          disabled={busy}
+          onChange={(e) => void change(e.target.checked)}
+        />
+      </label>
+      <p>
+        {on
+          ? "فعال: برای ورود باید حساب ساخت یا با حساب قبلی وارد شد." +
+            (data.approval ? " حساب‌های تازه تا تأیید شما در بخش «کاربران» منتظر می‌مانند." : "")
+          : "غیرفعال: سایت بدون حساب برای همه باز است. پنل مدیریت همچنان قفل می‌ماند."}
+      </p>
+    </section>
+  );
+}
 function Admin() {
   const [syncing, setSyncing] = state(false);
   const [syncInfo, setSyncInfo] = state<Row | null>(null);
@@ -3589,6 +3631,7 @@ function Admin() {
           {syncing ? "در حال همگام‌سازی…" : "همگام‌سازی درایو"}
         </button>
       </div>
+      {tab === "dashboard" && me.role === "owner" && <AccessSwitch />}
       {(syncMessage || syncInfo?.total > 0 || syncing) && (
         <div className="admin-sync-state" role="status">
           <div className="admin-sync-line">
@@ -3920,7 +3963,7 @@ function HeaderSearch({ catalog }: { catalog?: CatalogSearch }) {
   );
 }
 function Header({ catalog }: { catalog?: CatalogSearch }) {
-  const [alerts] = useLoad(page === "alerts" ? "" : "alerts");
+  const [alerts] = useLoad(page === "alerts" || me.guest ? "" : "alerts");
   const current =
     page === "browse" && params.has("saved")
       ? "/browse?saved=1"
@@ -4023,6 +4066,37 @@ function Welcome({ pending = false }) {
         <Language />
       </section>
     </main>
+  );
+}
+// Pages that need a personal account, as seen by a visitor of an open site.
+function SignInPrompt() {
+  usePageReady(true);
+  return (
+    <div className="owner welcome" style={{ minHeight: "60dvh" }}>
+      <section>
+        <h1>{t("برای این بخش وارد شو", "Sign in to use this page", "سجّل الدخول لاستخدام هذه الصفحة")}</h1>
+        <p>
+          {t(
+            "تماشا برای همه آزاد است. فهرست، تاریخچه و اعلان‌ها به حساب نیاز دارند.",
+            "Anyone can watch. Your list, history and alerts need an account.",
+            "المشاهدة متاحة للجميع. القائمة والسجل والإشعارات تتطلب حسابًا.",
+          )}
+        </p>
+        {miniContext() ? (
+          // Google sign-in does not work inside Telegram's web view.
+          <a className="primary" href="/telegram" onClick={() => clearMiniSignedOut()}>
+            <TelegramIcon />
+            {t("ورود با تلگرام", "Sign in with Telegram", "الدخول عبر تلغرام")}
+          </a>
+        ) : (
+          <a className="primary" href="/api/login">
+            <strong dir="ltr">G</strong>
+            {t("ادامه با گوگل", "Continue with Google", "المتابعة باستخدام Google")}
+          </a>
+        )}
+        <Language />
+      </section>
+    </div>
   );
 }
 function SiteLayout({
@@ -4317,15 +4391,21 @@ function App() {
   },[user?.historyKey,user?.pending]);
   usePageReady(!!user?.failure);
   if (!user || user.failure) return <Loading v={user} kind="boot" />;
-  if (user.pending || !user.email) {
+  if (user.pending || (!user.email && !user.guest)) {
     if(miniContext())return <MiniGate resume/>;
     return <Welcome pending={user.pending} />;
   }
-  me = user;
-  if (page === "browse") return <Catalog />;
+  me = user.guest ? { ...user, profile: {} } : user;
+  const needsAccount =
+    me.guest &&
+    (["account", "history", "alerts"].includes(page) ||
+      (page === "browse" && params.has("saved")));
+  if (page === "browse" && !needsAccount) return <Catalog />;
   return (
     <SiteLayout>
-      {page === "account" ? (
+      {needsAccount ? (
+        <SignInPrompt />
+      ) : page === "account" ? (
         <Account />
       ) : page === "alerts" || page === "history" ? (
         <History alerts={page === "alerts"} />
