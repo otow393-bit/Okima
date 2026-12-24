@@ -65,8 +65,8 @@ test("deleting an account removes its cover without touching another account's i
 test("homepage no longer renders a resume rail or requests resume data; profile retains history",()=>{
   const main=readFileSync(new URL("../main.tsx",import.meta.url),"utf8");
   assert.ok(!main.includes("HomeResume"));assert.ok(!main.includes("history?view=progress&limit=12"));
-  assert.match(main,/<ViewingHistory profile\/>/);
-  assert.match(main,/Continue watching/);
+  assert.match(main,/<UserStats\/>/);assert.match(main,/<ViewingHistory\/>/);
+  assert.match(main,/api\/stats|useLoad\("stats"\)/);
 });
 test("avatar and cover uploads can be edited independently",async()=>{
   const l=local();seed(l.sqlite);
