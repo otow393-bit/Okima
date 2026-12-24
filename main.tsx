@@ -196,7 +196,7 @@ function Cards({ list, grid = false }: any) {
   );
 }
 function History({ alerts = false }) {
-  return alerts ? <AlertHistory/> : <ViewingHistory/>;
+  return alerts ? <AlertHistory/> : <Account/>;
 }
 function AlertHistory(){
   const [rows]=useLoad("alerts");
@@ -209,11 +209,10 @@ function AlertHistory(){
     )}</div> : <p>{t("هنوز موردی ثبت نشده است.","Nothing here yet","لا توجد نتائج")}</p>}
   </>;
 }
-function ViewingHistory({ profile=false }:{profile?:boolean}){
-  const [filter,setFilter]=state("all"),[index,setIndex]=state(0);
-  const pageSize=profile?12:24;
-  const [rows,refresh]=useLoad("history?"+new URLSearchParams({view:filter,limit:String(pageSize+1),offset:String(index*pageSize)}));
-  usePageReady(!profile&&!!rows);
+function ViewingHistory(){
+  const [index,setIndex]=state(0);
+  const pageSize=12;
+  const [rows,refresh]=useLoad("history?"+new URLSearchParams({limit:String(pageSize+1),offset:String(index*pageSize)}));
   effect(()=>{
     let live=true;
     if(me.historyKey&&pendingPositions(me.historyKey).length){
@@ -223,18 +222,7 @@ function ViewingHistory({ profile=false }:{profile?:boolean}){
   },[refresh]);
   const list=Array.isArray(rows)?rows.slice(0,pageSize):[];
   const more=Array.isArray(rows)&&rows.length>pageSize;
-  const modes=[
-    ["all",t("همه","All","الكل")],
-    ["progress",profile?t("ادامهٔ تماشا","Continue watching","متابعة المشاهدة"):t("در حال تماشا","In progress","قيد المشاهدة")],
-    ["completed",t("دیده‌شده","Watched","تمت المشاهدة")],
-  ];
-  return <section className={"viewing-history"+(profile?" history-profile":"")}>
-    <div className="vh-heading"><div><h2>{t("تاریخچهٔ تماشا","Watch history","سجل المشاهدة")}</h2>
-    <p>{t("سابقهٔ شخصی تو، ذخیره‌شده در حسابت.","Your viewing history, saved to your account.","سجل مشاهدتك محفوظ في حسابك.")}</p></div>
-    {profile&&<a href="/history">{t("نمای کامل","Full history","السجل الكامل")} <AccountIcon name="chevron"/></a>}</div>
-    <div className="vh-tabs" role="group" aria-label={t("فیلتر سابقه","History filter","فلتر السجل")}>
-    {modes.map(([value,label])=><button key={value} type="button" aria-pressed={filter===value} onClick={()=>{setFilter(value);setIndex(0);}}>{label}</button>)}
-    </div>
+  return <section className="viewing-history history-profile">
     {!rows||rows.failure?<Loading v={rows}/>:list.length?<div className="stack vh-list">
     {list.map((x:Row)=>{
       const pct=x.duration>0?Math.min(100,Math.max(0,Math.floor(100*x.pos/x.duration))):0;
@@ -250,6 +238,49 @@ function ViewingHistory({ profile=false }:{profile?:boolean}){
     </div>:<p className="vh-empty">{t("هنوز موردی در این بخش ثبت نشده است.","Nothing here yet.","لا يوجد سجل في هذا القسم.")}</p>}
     {(index>0||more)&&<div className="vh-pagination"><button type="button" disabled={!rows||index===0} onClick={()=>setIndex(i=>i-1)}>{t("قبلی","Previous","السابق")}</button><small>{t("صفحه","Page","صفحة")} {index+1}</small><button type="button" disabled={!more} onClick={()=>setIndex(i=>i+1)}>{t("بعدی","Next","التالي")}</button></div>}
   </section>;
+}
+function UserStats(){
+  const [data,reload]=useLoad("stats"),[recent,reloadRecent]=useLoad("history?limit=8"),
+    [tab,setTab]=state(location.pathname==="/history"?"history":"watching");
+  effect(()=>{
+    let live=true;
+    if(me.historyKey&&pendingPositions(me.historyKey).length)
+      void flushPositions(me.historyKey).then(()=>{if(live){reload();reloadRecent();}});
+    return()=>{live=false;};
+  },[reload,reloadRecent]);
+  if(!data||data.failure)return <Loading v={data}/>;
+  const num=(n:number)=>n.toLocaleString(lang==="fa"?"fa-IR":lang==="ar"?"ar-EG":"en-US");
+  const done=data.shows.filter((x:Row)=>x.done>=x.total),watching=data.shows.filter((x:Row)=>x.done<x.total);
+  const shows=tab==="done"?done:watching;
+  return <div className="us">
+    <section className="us-hero">
+      <h2>{t("زمان تماشای تو","Your watch time","وقت مشاهدتك")}</h2>
+      <p className="us-time"><b>{num(Math.floor(data.seconds/3600))}</b> {t("ساعت","hours","ساعة")} <b>{num(Math.floor(data.seconds%3600/60))}</b> {t("دقیقه","minutes","دقيقة")}</p>
+      <dl>{[
+        [data.episodes,t("قسمت دیده‌شده","Episodes watched","حلقة شوهدت")],
+        [done.length,t("انیمهٔ تمام‌شده","Anime finished","أنمي مكتمل")],
+        [watching.length,t("در حال دیدن","Watching","قيد المشاهدة")],
+        [data.downloads,t("دانلود","Downloads","تنزيل")],
+      ].map(([n,label])=><div key={String(label)}><dt>{label}</dt><dd>{num(Number(n))}</dd></div>)}</dl>
+    </section>
+    {Array.isArray(recent)&&recent.length>0&&<section>
+      <h3>{t("آخرین قسمت‌هایی که دیدی","Last watched episodes","آخر الحلقات")}</h3>
+      <div className="us-film">{recent.map((x:Row)=><a key={x.media} href={"/watch/"+encodeURIComponent(x.show)+"/"+encodeURIComponent(x.media)}>
+        <Art hero src={x.banner||x.cover}/><strong dir="auto">{x.title||x.name}</strong>
+        <small>{seasonLabel} {x.season} · {epLabel} {x.ep}</small>
+        <progress max={x.duration||1} value={x.pos}/></a>)}</div>
+    </section>}
+    <div className="us-tabs" role="group">{[
+      ["watching",t("در حال دیدن","Watching","قيد المشاهدة")],
+      ["done",t("تمام‌شده","Finished","مكتمل")],
+      ["history",t("تاریخچهٔ تماشا","Watch history","سجل المشاهدة")],
+    ].map(([v,label])=><button key={v} type="button" aria-pressed={tab===v} onClick={()=>setTab(v)}>{label}</button>)}</div>
+    {tab==="history"?<ViewingHistory/>:shows.length?<div className="us-grid">{shows.map((x:Row)=><a key={x.id} href={"/anime/"+x.id}>
+      <Art src={x.cover}/><strong dir="auto">{x.title}</strong>
+      <progress max={x.total} value={x.done}/>
+      <small>{num(x.done)} / {num(x.total)} {epLabel}</small></a>)}</div>
+    :<p className="us-empty">{tab==="done"?t("هنوز انیمه‌ای را کامل ندیده‌ای.","No finished anime yet.","لا يوجد أنمي مكتمل بعد."):t("انیمه‌ای را شروع کن تا اینجا دیده شود.","Start an anime and it will appear here.","ابدأ أنمي ليظهر هنا.")} <a href="/browse">{t("مرور انیمه‌ها","Browse anime","تصفح الأنمي")}</a></p>}
+  </div>;
 }
 function ExploreIcon({ name }: { name: string }) {
   const paths: Record<string, string> = {
@@ -2073,7 +2104,7 @@ function Downloads({ items, close }: { items: Row[]; close: () => void }) {
     setBusy(true);
     setWarning("");
     try {
-      const { url } = await api("ticket", { id: x.id });
+      const { url } = await api("ticket", { id: x.id, download: true });
       const a = document.createElement("a");
       const dest = new URL(url, location.href);
       dest.searchParams.set("download", "1");
@@ -2881,17 +2912,7 @@ function Account() {
           <AccountSettings />
         </div>
       )}
-      <div className="account-tiles">
-        <a className="account-tile saved" href="/browse?saved=1">
-          <AccountIcon name="bookmark" />
-          <strong>{t("فهرست من", "My list", "قائمتي")}</strong>
-        </a>
-        <a className="account-tile history" href="/history">
-          <AccountIcon name="history" />
-          <strong>{t("تاریخچه", "History", "السجل")}</strong>
-        </a>
-      </div>
-      <ViewingHistory profile/>
+      <UserStats/>
       <FeedbackPanel/>
       <TelegramAccountPanel/>
       <div className="account-options">

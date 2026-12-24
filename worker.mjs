@@ -431,7 +431,7 @@ async function route(req, env) {
       );
       const tables =
         b.action === "remove"
-          ? ["sessions", "profile", "roles", "fav", "history", "members"]
+          ? ["sessions", "profile", "roles", "fav", "history", "seen", "downloads", "members"]
           : ["sessions"];
       await db.batch(
         tables.map((t) =>
@@ -441,7 +441,7 @@ async function route(req, env) {
               " WHERE " +
               (t === "sessions"
                 ? "member"
-                : ["fav", "history"].includes(t)
+                : ["fav", "history", "seen", "downloads"].includes(t)
                   ? "uid"
                   : "id") +
               "=?",
@@ -602,6 +602,14 @@ async function route(req, env) {
       rows.map((x) => ({ ...x, ...JSON.parse(x.meta), meta: undefined })),
     );
   }
+  if (p === "/api/stats" && !post) {
+    // One row per episode: several versions of an episode count once.
+    const w="WITH w AS (SELECT m.show,m.season,m.ep,max(max(h.pos,coalesce(v.best,0))) best,max(coalesce(v.done,0) OR h.pos>=h.duration*0.96) done,max(h.stamp) stamp FROM history h JOIN media m ON m.id=h.media LEFT JOIN seen v ON v.uid=h.uid AND v.media=h.media WHERE h.uid=? AND m.kind='video' GROUP BY m.show,m.season,m.ep) ";
+    const totals=await db.one(w+"SELECT coalesce(sum(best),0) seconds,coalesce(sum(done),0) episodes FROM w",uid);
+    const shows=await db.all(w+"SELECT s.id,coalesce(json_extract(s.meta,'$.title'),s.name) title,json_extract(s.meta,'$.cover') cover,(SELECT count(*) FROM (SELECT DISTINCT season,ep FROM media WHERE show=s.id AND active=1 AND kind='video')) total,sum(w.done AND EXISTS(SELECT 1 FROM media a WHERE a.show=w.show AND a.season IS w.season AND a.ep IS w.ep AND a.active=1 AND a.kind='video')) done,max(w.stamp) stamp FROM w JOIN shows s ON s.id=w.show WHERE s.hidden=0 GROUP BY s.id ORDER BY stamp DESC",uid);
+    const d=await db.one("SELECT coalesce(sum(n),0) n FROM downloads WHERE uid=?",uid);
+    return json({...totals,downloads:d.n,shows:shows.filter(x=>x.total>0)});
+  }
   if (p === "/api/history" && !post) {
     const limit = Math.min(50,Math.max(1,parseInt(q.limit)||50));
     const filter=q.view==="progress"?" AND h.duration>0 AND h.pos>0 AND h.pos/h.duration<0.96":
@@ -675,8 +683,14 @@ async function route(req, env) {
         "INSERT INTO history(uid,media,pos,duration,stamp) VALUES(?,?,?,?,?) ON CONFLICT(uid,media) DO UPDATE SET pos=excluded.pos,duration=excluded.duration,stamp=excluded.stamp WHERE excluded.stamp>=history.stamp",
         uid,id,Math.min(b.pos,b.duration),b.duration,stamp
       );
+      await db.run(
+        "INSERT INTO seen VALUES(?,?,?,?) ON CONFLICT(uid,media) DO UPDATE SET best=max(best,excluded.best),done=max(done,excluded.done)",
+        uid,id,Math.min(b.pos,b.duration),b.pos>=b.duration*0.96?1:0
+      ).catch(()=>{});
       return ok();
     }
+    if(b.download&&uid&&m.kind==="video")
+      await db.run("INSERT INTO downloads VALUES(?,?,1,?) ON CONFLICT(uid,media) DO UPDATE SET n=n+1,stamp=excluded.stamp",uid,id,now()).catch(()=>{});
     const t = uuid();
     await db.run(
       "INSERT INTO tickets SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM media WHERE id=?)",

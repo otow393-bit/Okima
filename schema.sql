@@ -37,3 +37,7 @@ CREATE TABLE IF NOT EXISTS telegram_links(hash TEXT PRIMARY KEY, member TEXT NOT
 CREATE TABLE IF NOT EXISTS telegram_settings(k TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS telegram_updates(id TEXT PRIMARY KEY, stamp INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS telegram_deliveries(tg_id TEXT,show TEXT,season INTEGER,ep INTEGER,stamp INTEGER NOT NULL, PRIMARY KEY(tg_id,show,season,ep));
+
+CREATE TABLE IF NOT EXISTS seen(uid TEXT,media TEXT,best REAL,done INTEGER,PRIMARY KEY(uid,media));
+CREATE TABLE IF NOT EXISTS downloads(uid TEXT,media TEXT,n INTEGER,stamp INTEGER,PRIMARY KEY(uid,media));
+INSERT OR IGNORE INTO seen SELECT uid,media,pos,pos>=duration*0.96 FROM history;
