@@ -44,11 +44,12 @@ npx wrangler login
 npx wrangler d1 create okima
 ```
 
-۴. در wrangler.jsonc مقدار database_id، دامنه ORIGIN بدون اسلش انتهایی، شناسه FOLDER_ID و در صورت نیاز name را تنظیم کنید. برای چند ریشه شناسه‌ها را با کامای انگلیسی جدا کنید. همه باید برای همان حساب Google خواندنی و مستقل از هم باشند. پیش از تغییر دیتابیس قدیمی از آن در پوشه‌ای خصوصی خارج از پروژه نسخهٔ پشتیبان بگیرید.
+۴. دستور node tools/configure.mjs را اجرا کنید تا شناسه پایگاه داده، شناسه پوشه و دامنه در فایل خصوصی .env.deploy ذخیره شوند. این مقادیر را در wrangler.jsonc ننویسید. در صورت نیاز فقط name را در آن تغییر دهید. برای استقرار خودکار Cloudflare همان سه متغیر OKIMA_D1_ID، OKIMA_FOLDER_ID و OKIMA_ORIGIN را در Settings > Build > Build variables and secrets اضافه کنید. برای چند ریشه شناسه‌ها را با کامای انگلیسی جدا کنید. همه باید برای همان حساب Google خواندنی و مستقل از هم باشند. پیش از تغییر دیتابیس قدیمی از آن در پوشه‌ای خصوصی خارج از پروژه نسخهٔ پشتیبان بگیرید.
 
 ```sh
 python3 tools/backup.py ../private-backups
-npx wrangler d1 execute okima --remote --file=schema.sql
+node tools/deploy-config.mjs --require
+npx wrangler d1 execute okima --remote --config wrangler.deploy.jsonc --file=schema.sql
 npm run deploy
 ```
 

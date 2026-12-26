@@ -1,7 +1,7 @@
 import { feedbackConfigured, deliverFeedback } from "./feedback.mjs";
 import { manageDrive } from "./drive-manager.mjs";
 import { drive } from "./sync.mjs";
-import { telegramLogin, telegramConfig, telegramWebhook, clearTelegramCookie, ensureTelegram, getTelegramAccount, publicAccount, createPairCode, claimPairCode, telegramAdminStatus, setupTelegram, toggleTelegramNotifications, notifyTelegram, telegramMaintenance, deleteTelegramAccount, siteOpen } from "./telegram.mjs";
+import { telegramLogin, telegramConfig, telegramWebhook, clearTelegramCookie, ensureTelegram, getTelegramAccount, publicAccount, createPairCode, claimPairCode, telegramAdminStatus, setupTelegram, toggleTelegramNotifications, notifyTelegram, telegramMaintenance, deleteTelegramAccount } from "./telegram.mjs";
 import { genreIndex, discover } from "./discovery.mjs";
 import { ownerAction, isOwner } from "./admin-auth.mjs";
 import { art } from "./anime.mjs";
@@ -103,53 +103,6 @@ function isProfileCover(a){
     i+=length;
   }
   return false;
-}
-// Title search for the panel and catalog: names only, never descriptions or URLs.
-const fold = (s) =>
-  norm(String(s || "").replace(/[آأإ]/g, "ا").replace(/ى/g, "ی").replace(/ة/g, "ه"));
-async function searchShows(db, query) {
-  const wanted = fold(query), words = String(query).split(/\s+/).map(fold).filter(Boolean);
-  if (!wanted) return [];
-  const rows = await db.all(
-    "SELECT id,name,json_extract(meta,'$.title') title,json_extract(meta,'$.aliases') aliases FROM shows",
-  );
-  return rows
-    .map((r) => {
-      let other = String(r.aliases || "");
-      if (other.startsWith("[")) try { other = JSON.parse(other).join(","); } catch {}
-      const names = [r.title, r.name, ...other.split(/[,،;|]/)].map(fold).filter(Boolean);
-      const rank = names.includes(wanted) ? 0
-        : names.some((n) => n.startsWith(wanted)) ? 1
-        : names.some((n) => n.includes(wanted)) ? 2
-        : words.length > 1 && words.every((w) => names.some((n) => n.includes(w))) ? 3
-        : 9;
-      return { id: r.id, rank, name: String(r.title || r.name) };
-    })
-    .filter((r) => r.rank < 9)
-    .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name))
-    .map((r) => r.id);
-}
-// m2m100 translates sentences: long paragraphs come back cut off, so send a
-// few sentences at a time and keep the paragraph breaks.
-async function translate(ai, text) {
-  const paragraphs = text.slice(0, 3500).split(/\n+/).map((p) => p.trim()).filter(Boolean);
-  const done = await Promise.all(paragraphs.map(async (paragraph) => {
-    const chunks = [];
-    for (const sentence of paragraph.split(/(?<=[.!?…])\s+/)) {
-      if (chunks.length && chunks.at(-1).length + sentence.length < 250)
-        chunks[chunks.length - 1] += " " + sentence;
-      else chunks.push(sentence);
-    }
-    const parts = await Promise.all(chunks.map(async (chunk) => {
-      // Text that is already Persian must not be translated "from English".
-      if (!/[a-z]/i.test(chunk)) return chunk;
-      const x = await ai.run("@cf/meta/m2m100-1.2b", { text: chunk, source_lang: "en", target_lang: "fa" });
-      if (!x?.translated_text) throw Error("Empty translation");
-      return x.translated_text;
-    }));
-    return parts.join(" ");
-  }));
-  return done.join("\n\n");
 }
 async function route(req, env) {
   const url = new URL(req.url),
@@ -336,7 +289,6 @@ async function route(req, env) {
       guest: !uid && !(await loginRequired(db)),
       email: user?.email,
       telegram: telegramMe,
-      telegramLinkable: !!telegramMe && !telegramMe.linked && (await siteOpen(env, db)),
       telegramEnabled: !!env.TELEGRAM_BOT_TOKEN,
       feedbackEnabled: !!uid && feedbackConfigured(env),
       historyKey: uid ? await digest("watch:"+uid) : null,
@@ -567,11 +519,11 @@ async function route(req, env) {
     if (q.draft) cond.push("s.hidden=1");
     if (q.movie)
       cond.push("json_extract(meta,'$.movie')=" + (q.movie === "1" ? 1 : 0));
-    let found = null;
     if (q.q && !discovery) {
-      found = JSON.stringify(await searchShows(db, q.q));
-      cond.push("s.id IN (SELECT value FROM json_each(?))");
-      args.push(found);
+      cond.push(
+        "instr(replace(replace(replace(replace(replace(lower(s.name||s.meta),' ',''),'-',''),'ي','ی'),'ك','ک'),'‌',''),?)>0",
+      );
+      args.push(norm(q.q));
     }
     if (q.status) {
       cond.push("json_extract(meta,'$.status')=?");
@@ -605,13 +557,9 @@ async function route(req, env) {
       popular: "views DESC",
       latest: "last DESC",
     };
-    // A title search lists the closest matches first.
-    const byMatch = !!found && !Object.hasOwn(sorts, q.sort);
     const sort = Object.hasOwn(sorts, q.sort)
       ? sorts[q.sort]
-      : byMatch
-        ? "(SELECT key FROM json_each(?) j WHERE j.value=s.id)"
-        : discovery
+      : discovery
         ? "last DESC"
         : "s.featured DESC,s.updated DESC";
     if (discovery) {
@@ -644,12 +592,11 @@ async function route(req, env) {
     }
     const rows = await db.all(
       `SELECT ${fields},f.since,(SELECT max(added) FROM media WHERE show=s.id AND active=1 AND kind='video') last,
- (SELECT count(*) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id) views,${management ? "\n (SELECT count(DISTINCT season||':'||ep) FROM media WHERE show=s.id AND active=1 AND kind='video') episodes," : ""}
+ (SELECT count(*) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id) views,
  (SELECT h.pos/max(h.duration,1) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id AND h.uid=? ORDER BY stamp DESC LIMIT 1) progress
  FROM shows s LEFT JOIN fav f ON f.show=s.id AND f.uid=? WHERE ${cond.join(" AND ")} ORDER BY ${sort},s.id LIMIT 24 OFFSET ?`,
       uid,
       ...args,
-      ...(byMatch ? [found] : []),
       offset,
     );
     return json(
@@ -814,13 +761,14 @@ async function route(req, env) {
     if (p === "/api/admin/user" && (!owner || id === env.ADMIN_SUB))
       return json({}, 403);
     if (p === "/api/admin/user" && owner && id !== env.ADMIN_SUB) {
+      // Any row in roles means "approved", so only an explicit role may write
+      // one. Blocking or unblocking a pending user leaves them pending.
+      const newRole = ["member", "editor"].includes(b.role) ? b.role : null;
       await db.batch([
         db.stmt("UPDATE members SET blocked=? WHERE id=?", +!!b.blocked, id),
-        db.stmt(
-          "INSERT OR REPLACE INTO roles VALUES(?,?)",
-          id,
-          b.role === "editor" ? "editor" : "member",
-        ),
+        ...(newRole
+          ? [db.stmt("INSERT OR REPLACE INTO roles VALUES(?,?)", id, newRole)]
+          : []),
         // Approval can take effect in an already-open Mini App. Revoke blocked
         // sessions; membership roles are re-read on every authorized request.
         ...(b.blocked ? [
@@ -952,17 +900,17 @@ async function route(req, env) {
     }
     if (p === "/api/admin/translate" && !env.AI) return json({}, 503);
     if (p === "/api/admin/translate" && env.AI) {
-      try {
-        return json({ text: await translate(env.AI, String(b.text || "")) });
-      } catch (e) {
-        console.warn("Translation:", String(e?.message || e));
-        return json({ error: "Translation failed" }, 502);
-      }
+      const x = await env.AI.run("@cf/meta/m2m100-1.2b", {
+        text: String(b.text).slice(0, 3000),
+        source_lang: "en",
+        target_lang: "fa",
+      });
+      return json({ text: x.translated_text });
     }
   }
   return json({}, 404);
 }
-import { database, start, tick, uuid, norm, now, enqueue, removeShow, scanStatus, autoSync } from "./sync.mjs";
+import { database, start, tick, uuid, norm, now, enqueue, removeShow, scanStatus, addNewFiles } from "./sync.mjs";
 import { stream } from "./stream.mjs";
 // The statistics tables are created on first use, so upgrading needs no manual SQL step.
 const statsReady = new WeakSet();
@@ -1003,30 +951,21 @@ export default {
       db.stmt("DELETE FROM admin_sessions WHERE expires<?", now()),
       db.stmt("DELETE FROM audit WHERE stamp<?", now() - 90 * 86400000),
     ]);
-    const minute = new Date(evt.scheduledTime || now()).getUTCMinutes();
-    const syncMinute = minute % 3 === 0;
-    // Favorites alerts run first, so a slow or failing Drive step never holds
-    // them back. Small batches respect Worker quotas.
-    if (env.TELEGRAM_BOT_TOKEN) {
-      try {
-        if (!syncMinute) await notifyTelegram(env, db);
-        if (minute === 30) await telegramMaintenance(env, db);
-      } catch {
-        console.warn("Telegram scheduled work delayed");
-      }
-    }
     if (env.DRIVE_REFRESH) {
-      try {
-        // Every 3 minutes: attach new files and start the next full check.
-        const added = syncMinute ? await autoSync(env, db) : 0;
-        // Raise SYNC_JOBS_PER_RUN on a paid Workers plan for faster full scans.
-        const jobs = Math.min(25, Math.max(1, Number(env.SYNC_JOBS_PER_RUN) || (syncMinute ? 1 : 2)));
-        if (!added)
-          for (let i = 0; i < jobs && (await tick(env, db, true)); i++);
-        if (!syncMinute) await tick(env, db, false, null, true);
-      } catch {
-        console.warn("Drive scheduled work delayed");
-      }
+      if (new Date(evt.scheduledTime || now()).getUTCMinutes() % 5 === 0)
+        await start(env, db);
+      await tick(env, db);
+      try { await addNewFiles(env, db); }
+      catch { console.warn("New file check delayed"); }
+    }
+    // Existing cron also delivers optional favorites notifications; independent
+    // of Drive sync and limited to a small batch to respect Worker quotas.
+    if (env.TELEGRAM_BOT_TOKEN) {
+      const minute=new Date(evt.scheduledTime||now()).getUTCMinutes();
+      try{
+        if(minute%5===0) await notifyTelegram(env,db);
+        if(minute===30) await telegramMaintenance(env,db);
+      }catch{console.warn("Telegram scheduled work delayed");}
     }
   },
 };

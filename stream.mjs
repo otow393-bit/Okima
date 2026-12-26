@@ -1,4 +1,32 @@
 import { drive, now } from "./sync.mjs";
+// Response.text() always assumes UTF-8, which irreversibly destroys Persian
+// windows-1256 and UTF-16 subtitle files. Detect the charset from the bytes.
+export function decodeSubtitle(buffer) {
+  const b = new Uint8Array(buffer);
+  const as = (encoding) => new TextDecoder(encoding).decode(b);
+  if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return as("utf-8");
+  if (b[0] === 0xff && b[1] === 0xfe) return as("utf-16le");
+  if (b[0] === 0xfe && b[1] === 0xff) return as("utf-16be");
+  // UTF-16 without a BOM: ASCII characters leave a zero in every other byte.
+  let even = 0,
+    odd = 0;
+  const n = Math.min(b.length, 4096);
+  for (let i = 0; i < n; i++)
+    if (b[i] === 0) i % 2 ? odd++ : even++;
+  if (odd > n / 8 && odd > even * 3) return as("utf-16le");
+  if (even > n / 8 && even > odd * 3) return as("utf-16be");
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(b);
+  } catch {}
+  // A UTF-8 file with a few damaged bytes must not be reread as windows-1256.
+  const lossy = as("utf-8");
+  let good = 0,
+    bad = 0;
+  for (const c of lossy)
+    if (c === "\uFFFD") bad++;
+    else if (c > "\x7f") good++;
+  return good > bad * 10 ? lossy : as("windows-1256");
+}
 export function subtitles(text, ext) {
   const fmt = (t) =>
     t
@@ -111,7 +139,7 @@ export async function stream(req, env, db, key, p) {
     return new Response(
       ext === "m3u8"
         ? playlist(await res.text())
-        : subtitles(await res.text(), ext),
+        : subtitles(decodeSubtitle(await res.arrayBuffer()), ext),
       { headers },
     );
   for (const h of ["content-range", "content-length", "accept-ranges"])

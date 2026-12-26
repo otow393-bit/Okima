@@ -8,7 +8,7 @@ unzip -o Okima-GitHub-Reviewed.zip && git rm -- Okima-GitHub-Reviewed.zip
 
 ۱. در Cloudflare یک پایگاه داده D1 با نام okima بساز و شناسه‌اش را بردار. در Console پایگاه داده دستورهای فایل schema.sql را اجرا کن. برای نصب جدید از پوشه آزمایشی خصوصی گوگل درایو استفاده کن.
 
-۲. در ترمینال Codespaces این دستور را اجرا کن. به ترتیب شناسه پایگاه داده، لینک یا شناسه پوشه، و آدرس کامل سایت مانند https://okima.YOUR-SUBDOMAIN.workers.dev را با زیردامنه واقعی حسابت وارد کن. در این مرحله هیچ رمز یا توکنی وارد نکن.
+۲. در ترمینال Codespaces این دستور را اجرا کن. به ترتیب شناسه پایگاه داده، لینک یا شناسه پوشه، و آدرس کامل سایت مانند https://okima.YOUR-SUBDOMAIN.workers.dev را با زیردامنه واقعی حسابت وارد کن. در این مرحله هیچ رمز یا توکنی وارد نکن. مقادیر در فایل خصوصی .env.deploy ذخیره می‌شوند که در Git ثبت نمی‌شود. آن‌ها را در wrangler.jsonc ننویس.
 
 ```sh
 node tools/configure.mjs
@@ -23,7 +23,7 @@ git commit -m "Set up Okima on Cloudflare Workers"
 git push
 ```
 
-۴. در Cloudflare از Workers & Pages گزینه Create application و سپس GitHub را انتخاب کن. مخزن را وصل کن. نام Worker باید okima باشد. مسیر ریشه را پیش‌فرض بگذار. نسخه Node را با NODE_VERSION روی 24 بگذار. Build command برابر npm run build و Deploy command برابر npx wrangler deploy است. اگر نام یا آدرس Worker تغییر کرد ORIGIN را هم در wrangler.jsonc اصلاح و به GitHub ارسال کن.
+۴. در Cloudflare از Workers & Pages گزینه Create application و سپس GitHub را انتخاب کن. مخزن را وصل کن. نام Worker باید okima باشد. مسیر ریشه را پیش‌فرض بگذار. نسخه Node را با NODE_VERSION روی 24 بگذار. Build command برابر npm run build و Deploy command برابر npx wrangler deploy است. در Settings > Build > Build variables and secrets سه متغیر OKIMA_D1_ID (شناسه پایگاه داده)، OKIMA_FOLDER_ID (شناسه پوشه) و OKIMA_ORIGIN (آدرس کامل سایت) را از نوع Secret اضافه کن. بدون آن‌ها ساخت عمداً متوقف می‌شود. اگر آدرس Worker تغییر کرد فقط OKIMA_ORIGIN را در همان بخش اصلاح و دوباره Deploy کن.
 
 ۵. برای ورود و دسترسی درایو، GOOGLE_ID و GOOGLE_SECRET و DRIVE_REFRESH را در تنظیمات Worker به صورت Secret اضافه کن. برای ورود مستقل مدیر، تنظیمات زیر را انجام بده. برای تنظیم با آیفون می‌توانی از OAuth Playground با Use your own OAuth credentials و مجوز drive.readonly استفاده کنی. برای این کار https://developers.google.com/oauthplayground و آدرس callback چاپ‌شده را در Redirect URIs کلاینت وب ثبت کن. پس از دریافت Refresh token نشانی Playground را از کلاینت حذف کن. جزئیات بیشتر در [راهنمای نصب](INSTALL.fa.md) است. ابزار authorize.py در آن راهنما مخصوص اجرای محلی روی کامپیوتر است.
 

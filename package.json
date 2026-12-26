@@ -3,12 +3,11 @@
   "version": "3.0.0",
   "description": "",
   "scripts": {
-    "pretest": "node -e \"import('@sparticuz/chromium').then((m) => m.default.executablePath())\"",
     "test": "npm run build && node --test tests/*.test.mjs",
     "build": "tsc --noEmit && vite build",
     "demo": "node tests/demo.mjs",
-    "deploy": "npm run build && wrangler deploy",
-    "prebuild": "node tools/vendor-shaka.mjs"
+    "deploy": "node tools/deploy-config.mjs --require && npm run build && wrangler deploy",
+    "prebuild": "node tools/vendor-shaka.mjs && node tools/deploy-config.mjs"
   },
   "keywords": [],
   "author": "",

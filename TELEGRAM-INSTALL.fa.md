@@ -22,7 +22,7 @@ ZIP را استخراج کن و محتویات آن را با حفظ مسیر د
 
 BotFather > My Bots > انتخاب ربات > Bot Settings > Main Mini App (مسیر ممکن است با نسخه BotFather متفاوت باشد). URL را از پنل تلگرام اوکیما کپی کن:
 
-https://okima.liamnoir447.workers.dev/telegram
+https://okima.YOUR-SUBDOMAIN.workers.dev/telegram
 
 اگر دامنه سایتت عوض شده، از URL نمایش‌داده‌شده در پنل استفاده کن. Main Mini App را فعال کن تا Launch App در پروفایل ربات ظاهر شود. تصویر پروفایل ربات را هم از لوگوی اصلی اوکیما انتخاب کن. نام کاربری ربات به صورت خودکار با getMe در پنل ثبت می‌شود؛ لازم نیست در کد دستی وارد کنی.
 

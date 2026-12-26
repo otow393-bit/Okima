@@ -4,7 +4,6 @@
  "triggers":{"crons":["* * * * *"]},
  "compatibility_date":"2025-12-01",
  "assets":{"directory":"./dist","binding":"ASSETS","not_found_handling":"single-page-application","run_worker_first":["/api/*"]},
- "vars":{"MEMBERS_ONLY":"on","AUTO_PUBLISH":"off","AUTO_IMPORT":"off","ORIGIN":"https://okima.liamnoir447.workers.dev","FOLDER_ID":"1H1R0s3e9FDh27YTpzmRMliMc3XfakjnI"},
- "ai":{"binding":"AI"},
- "d1_databases":[{"binding":"DB","database_name":"okima","database_id":"c38b7020-fd8b-4bea-9f0f-403383dd402d"}]
+ "vars":{"MEMBERS_ONLY":"on","AUTO_PUBLISH":"off","AUTO_IMPORT":"off","ORIGIN":"https://okima.YOUR-SUBDOMAIN.workers.dev","FOLDER_ID":"YOUR_DRIVE_FOLDER_ID"},
+ "d1_databases":[{"binding":"DB","database_name":"okima","database_id":"00000000-0000-0000-0000-000000000000"}]
 }
