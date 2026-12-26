@@ -159,3 +159,41 @@ test("malformed saved search history does not break browsing", async () => {
   await visit("/browse", ".card");
   await p.evaluate(() => localStorage.removeItem("terms"));
 });
+test("player saves the selected speed and restores it on reload",async()=>{
+  await p.setViewportSize({width:1024,height:768});
+  await visit("/watch/s1/m11","video");
+  await p.locator("video").evaluate(v=>v.pause());
+  await p.locator("button.gear").click();
+  await p.locator(".opt-main button").last().click();
+  const saved=p.waitForResponse(r=>r.url().endsWith("/api/account")&&r.request().method()==="POST");
+  await p.locator(".rates button").nth(4).click();
+  assert.ok((await saved).ok());
+  await p.reload({waitUntil:"domcontentloaded"});
+  await p.waitForFunction(()=>document.querySelector("video")?.playbackRate===1.5);
+});
+test("opening alerts clears the dot until the next episode",async()=>{
+  const at=Date.now()+1000;
+  app.sqlite.prepare("INSERT OR REPLACE INTO fav VALUES('100','s1',?)").run(at);
+  app.sqlite.prepare("UPDATE media SET added=? WHERE id='m11'").run(at+10);
+  await visit("/","a.bell-link.dot");
+  await visit("/alerts","a.box");
+  await p.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("okima:alerts:")));
+  const response=p.waitForResponse(r=>r.url().endsWith("/api/alerts"));
+  await visit("/","a.bell-link");await response;
+  await p.waitForSelector(".card");
+  assert.equal(await p.locator("a.bell-link.dot").count(),0);
+  app.sqlite.prepare("UPDATE media SET added=? WHERE id='m12'").run(at+20);
+  await visit("/","a.bell-link.dot");
+});
+test("admin expiry preserves unsaved title and offers reauthentication",async()=>{
+  await visit("/admin","input[name=username]");
+  await p.fill("[name=username]",app.credentials.username);
+  await p.fill("[name=password]",app.credentials.password);
+  await p.click("button.primary");await p.waitForSelector("details");
+  await visit("/admin/s1",".edit input");
+  await p.locator(".edit input").first().fill("ویرایش آزمایشی");
+  app.sqlite.exec("UPDATE admin_sessions SET expires=1");
+  await p.getByText("ذخیرهٔ عنوان").click();
+  await p.locator(".expired-admin a").waitFor();
+  assert.equal(await p.locator(".edit input").first().inputValue(),"ویرایش آزمایشی");
+});
