@@ -1,9 +1,27 @@
 // Small account-scoped outbox for unacknowledged positions. The D1 history is
 // authoritative. A confirmed write removes only the exact queued snapshot.
 const TTL=7*86400000, MAX=24;
+// Positions are stamped with server time. The device clock can be hours off, and
+// the server then rejects the save or treats it as older than the stored one.
+let clock;
+export function serverNow(){
+  return clock?Math.round(clock.at+performance.now()-clock.mark):Date.now();
+}
+export function syncClock(response){
+  const server=Date.parse(response?.headers?.get("Date")||"");
+  if(!Number.isFinite(server)||(clock&&Math.abs(serverNow()-server)<5000))return;
+  const device=Date.now();
+  // The header has one-second precision; an accurate device clock is kept as is.
+  clock={at:Math.abs(device-server)<5000?device:server,mark:performance.now()};
+}
+export async function clockedFetch(url,init){
+  const response=await fetch(url,init);
+  syncClock(response);
+  return response;
+}
 const getStorage=()=>{try{return globalThis.localStorage;}catch{return undefined;}};
 const storageKey=account=>"okima:watch-outbox:"+account;
-export function pendingPositions(account,storage=getStorage(),now=Date.now()){
+export function pendingPositions(account,storage=getStorage(),now=serverNow()){
   if(!account)return [];
   try{
     const rows=JSON.parse(storage.getItem(storageKey(account))||"[]");
@@ -31,6 +49,7 @@ export async function sendPosition(account,row,fetcher=globalThis.fetch,storage=
   if(globalThis.navigator?.onLine===false)return false;
   try{
     const r=await fetcher("/api/progress",{method:"POST",keepalive:true,headers:{"Content-Type":"application/json"},body:JSON.stringify(row)});
+    syncClock(r);
     if(!r.ok){
       // The episode may have been removed or the snapshot expired.
       if(r.status===400||r.status===404)discardPosition(account,row,storage);

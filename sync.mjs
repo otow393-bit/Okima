@@ -109,22 +109,74 @@ export async function addNewFiles(env, db) {
   if (ops.length) await db.batch(ops.slice(0, 30));
   return ops.length;
 }
+const ORDINALS = ["", "اول", "دوم", "سوم", "چهارم", "پنجم", "ششم", "هفتم", "هشتم", "نهم", "دهم", "یازدهم", "دوازدهم",
+  "سیزدهم", "چهاردهم", "پانزدهم", "شانزدهم", "هفدهم", "هجدهم", "نوزدهم", "بیستم"];
+// Release details whose digits are never an episode number.
+const TECH = /\[[\da-f]{8}\]|\([\da-f]{8}\)|\b(?:\d{3,4}[pi]|\d{3,4}x\d{3,4}|[24]k|[xh][ .]?26[45]|(?:8|10|12)[ -]?bits?|(?:aac|e?ac3|ddp?|dts|flac|opus|truehd)[ .-]?\d\.\d|[257]\.1|2\.0|hevc|avc|av1|aac|flac|bluray|b[dr]rip|web(?:-?dl|rip)?|hdtv|dvdrip|remux)\b/gi;
+// "Show 05.fa.srt", "Show 05 Dubbed.mp4"
+const LANGUAGE = /(?:[ ._-]+(?:fa|fas|per|farsi|en|eng|ar|ara|ja|jp|jpn|dual|(?:soft|hard)?sub(?:bed)?|dub(?:bed)?))+$/i;
+const YEAR = "(?!(?:19|20)\\d\\d(?!\\d))";
+const EPISODE = /(?:\b(?:s\d+[ .-]*)?e(?:p(?:isodes?)?)?[ .-]*|(?:قسمت|الحلقة|حلقة)[ .:#-]*)(\d{1,4})(?!\d)/i;
+const LEADING = new RegExp("^(?:.*?\\s-\\s+)?#?" + YEAR + "(\\d{1,4})(?:v\\d+)?(?![\\da-z])", "i");
+const TRAILING = new RegExp("[ .#-]" + YEAR + "(\\d{1,4})(?:\\.\\d)?(?:v\\d+)?[ .-]*(?:end|final)?[ .-]*$", "i");
+const SEASONS = [
+  /\b(\d{1,2})(?:st|nd|rd|th)[ .-]+season\b/i,
+  /(?<!\bfinal[ .-])\bseason(?:[ .]*|-)(\d{1,3})(?!\d)/i,
+  /(?<!['’`])\bs[ .-]?(\d{1,3})(?!\d)/i,
+  /(?:فصل|الموسم|موسم)[ .:#-]*(\d{1,3})(?!\d)/i,
+];
+// A folder holding several seasons or episodes says nothing about one file.
+const SPAN = /(?:\b(?:s|seasons?|e|ep|episodes?)|فصل|قسمت)[ .]?\d{1,4}(?:\s*[-~&+]\s*(?:s|e|ep|season|episode)[ .]?\d|[-~]\d|\s+(?:to|تا|و)\s+)/i;
+const readable = (s) =>
+  s
+    .replace(/[۰-۹٠-٩]/g, (x) => String(x.charCodeAt(0) % 16))
+    .replaceAll("ي", "ی")
+    .replace(/[_\u200c]/g, " ")
+    .replace(/[–—]/g, "-")
+    .replace(/(فصل|قسمت)([ :-]*)(\p{L}+)/gu, (all, word, gap, n) =>
+      ORDINALS.indexOf(n) > 0 ? word + " " + ORDINALS.indexOf(n) : all)
+    .replace(TECH, "|");
+const firstMatch = (patterns, s) => {
+  for (const p of patterns) {
+    const n = s.match(p)?.[1];
+    if (n !== undefined) return +n;
+  }
+};
+// An episode number that carries no "E", "Episode" or "قسمت" marker.
+function bareEpisode(text, show) {
+  let s = text.replace(/\[[^\]]*\]|\([^)]*\)/g, " ").trim();
+  // Digits in the title itself ("86", "Mob Psycho 100") are not episodes.
+  if (/\p{L}/u.test(show) && s.length > show.length && s.toLowerCase().startsWith(show.toLowerCase()) && !/^[\p{L}\d]/u.test(s.slice(show.length)))
+    s = s.slice(show.length);
+  for (const p of SEASONS) s = s.replace(p, " ");
+  const tidy = (x) => x.replace(/^[\s.|-]+/, "").replace(/\s+/g, " ").trim();
+  for (const part of [tidy(s.replaceAll("|", " ")), tidy(s.split("|")[0])]) {
+    const n = part.match(LEADING)?.[1] ?? (" " + part).match(TRAILING)?.[1];
+    if (n !== undefined) return +n;
+  }
+  const n = text.match(new RegExp("[\\[(]" + YEAR + "(\\d{1,4})(?:v\\d+)?[\\])]"))?.[1];
+  if (n !== undefined) return +n;
+}
+function numbers(base, dir) {
+  const text = readable(base.replace(LANGUAGE, ""));
+  const folders = dir.split("/").filter(Boolean).map(readable);
+  // The closest folder wins over the title folder above it.
+  const near = [...folders].reverse().filter((x) => !SPAN.test(x));
+  const cross = text.match(/\b(\d{1,2})x(\d{2,3})\b/i);
+  let season = cross ? +cross[1] : firstMatch(SEASONS, text);
+  for (const f of near) season ??= firstMatch(SEASONS, f);
+  const ep =
+    firstMatch([EPISODE], text) ??
+    (cross ? +cross[2] : undefined) ??
+    bareEpisode(text, (folders[0] || "").replace(/\[[^\]]*\]|\([^)]*\)/g, " ").split("|")[0].trim()) ??
+    near.map((f) => firstMatch([EPISODE, /^\s*(\d{1,3})\s*$/], f)).find((n) => n !== undefined);
+  return { season: season ?? 1, ep: ep ?? 1 };
+}
 export function parse(name, dir = "") {
   let ext = name.split(".").pop().toLowerCase(),
     base = name.slice(0, -ext.length - 1);
   base = base.replace(/[۰-۹٠-٩]/g, (x) => String(x.charCodeAt(0) % 16));
   dir = dir.replace(/[۰-۹٠-٩]/g, (x) => String(x.charCodeAt(0) % 16));
-
-  let ep =
-    base.match(
-      /(?:\b(?:s\d+)?e(?:p(?:isode)?)?[ ._-]*|قسمت\s*)(\d{1,4})(?!\d)/i,
-    )?.[1] || base.match(/^(?:.*?\s-\s)?(\d{1,3})(?:\D|$)/)?.[1] ||
-    base.replace(/\[[^\]]*\]|\([^)]*\)|\b(?:\d{3,4}p|x26[45]|10bit)\b/gi, "").match(/[ _.-](\d{1,3})(?:v\d)?[ _.-]*$/)?.[1];
-  const season = +(
-    (base + "/" + dir).match(
-      /(?:\bs(?:eason)?[ ._-]*|فصل\s*)(\d{1,3})/i,
-    )?.[1] || 1
-  );
   const kind = ["mp4", "webm", "mov", "mkv", "m4v", "m3u8"].includes(ext)
     ? "video"
     : ["ass", "srt", "vtt"].includes(ext)
@@ -134,10 +186,12 @@ export function parse(name, dir = "") {
         : ["ts", "m4s"].includes(ext)
           ? "part"
           : "ignore";
+  // Segments are found by file name only; skip the work for hundreds of them.
+  const { season, ep } = kind === "part" ? { season: 1, ep: 1 } : numbers(base, dir);
   return {
     kind,
     season,
-    ep: +ep || 1,
+    ep,
     version:
       [
         ...(dir + " " + base).matchAll(
@@ -261,11 +315,51 @@ export async function start(env, db, manual = false) {
     );
   }
 }
+// One HLS episode is hundreds of segment files. Segments are only looked up by
+// name, so an unchanged one is re-marked weekly instead of on every scan.
+const PART_REFRESH = 7 * 86400000;
+const field = (n) => `json_extract(j.value,'$[${n}]')`;
+// Stores a whole Drive page with a fixed number of statements, whatever its size.
+async function savePage(db, d, { dirs, jobs, media }) {
+  const ops = [];
+  if (dirs.length)
+    ops.push(db.stmt(
+      `INSERT OR REPLACE INTO dirs SELECT ${field(0)},?,${field(1)},${field(2)} FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM shows WHERE id=${field(1)})`,
+      d.root, JSON.stringify(dirs),
+    ));
+  if (jobs.length)
+    ops.push(db.stmt(
+      `INSERT OR IGNORE INTO jobs(task,data) SELECT ${field(0)},${field(1)} FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM shows WHERE id=${field(2)})`,
+      JSON.stringify(jobs),
+    ));
+  let saved = -1;
+  const ids = JSON.stringify(media.map((x) => x[1]));
+  if (media.length) {
+    ops.push(db.stmt(
+      "UPDATE media SET seen=? WHERE drive IN (SELECT value FROM json_each(?)) AND coalesce(seen,0)<?-CASE WHEN kind='part' THEN ? ELSE 0 END",
+      d.stamp, ids, d.stamp, PART_REFRESH,
+    ));
+    saved = ops.push(db.stmt(
+      `INSERT INTO media(id,drive,show,name,season,ep,version,kind,size,hash,root,parent,seen,added) SELECT ${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(field).join(",")},?,?,?,? FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM shows WHERE id=${field(2)})
+ ON CONFLICT(drive) DO UPDATE SET root=excluded.root,show=excluded.show,parent=excluded.parent,name=excluded.name,size=excluded.size,hash=excluded.hash,kind=excluded.kind,seen=max(coalesce(seen,0),excluded.seen),active=1,season=CASE WHEN manual THEN season ELSE excluded.season END,ep=CASE WHEN manual THEN ep ELSE excluded.ep END,version=CASE WHEN manual THEN version ELSE excluded.version END
+ WHERE active IS NOT 1 OR root IS NOT excluded.root OR show IS NOT excluded.show OR parent IS NOT excluded.parent OR name IS NOT excluded.name OR size IS NOT excluded.size OR hash IS NOT excluded.hash OR kind IS NOT excluded.kind OR (excluded.kind<>'part' AND NOT coalesce(manual,0) AND (season IS NOT excluded.season OR ep IS NOT excluded.ep OR version IS NOT excluded.version))`,
+      d.root, d.parent, d.stamp, now(), JSON.stringify(media),
+    )) - 1;
+  }
+  if (!ops.length) return;
+  const done = await db.batch(ops);
+  // A re-uploaded segment replaces the old file of the same name right away.
+  if (saved >= 0 && done[saved].meta.changes && media.some((x) => x[7] === "part"))
+    await db.run(
+      "UPDATE media SET active=0 WHERE parent=? AND kind='part' AND active=1 AND seen<? AND drive NOT IN (SELECT value FROM json_each(?)) AND EXISTS(SELECT 1 FROM media n WHERE n.parent=media.parent AND n.name=media.name AND n.active=1 AND n.seen>media.seen)",
+      d.parent, d.stamp, ids,
+    );
+}
 async function scan(env, db, d) {
   const p = new URLSearchParams({
     q: "'" + d.parent + "' in parents and trashed=false",
     fields: "nextPageToken,files(id,name,mimeType,size,md5Checksum)",
-    pageSize: d.show ? "18" : "5",
+    pageSize: d.show ? "1000" : "5",
     supportsAllDrives: "true",
     includeItemsFromAllDrives: "true",
   });
@@ -276,7 +370,7 @@ async function scan(env, db, d) {
     throw Error("Drive " + r.status);
   }
   const page = await r.json(),
-    ops = [];
+    rows = { dirs: [], jobs: [], media: [] };
   if (!Array.isArray(page.files)) throw Error("Invalid Drive response");
   if (d.show && !(await db.one("SELECT 1 FROM shows WHERE id=?", d.show))) return;
   const uniqueFiles = new Map(page.files.filter(f => f?.id).map(f => [f.id, f]));
@@ -284,11 +378,10 @@ async function scan(env, db, d) {
     let folder = f.mimeType === "application/vnd.google-apps.folder",
       info = parse(f.name, d.dir);
     if (d.show && f.name.endsWith(".okima.json") && +f.size < 8192) {
-      ops.push(db.stmt("INSERT OR IGNORE INTO jobs(task,data) SELECT ?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",
-        "probe:" + f.id, JSON.stringify({
+      rows.jobs.push(["probe:" + f.id, JSON.stringify({
           show: d.show, parent: d.parent, drive: f.id,
           name: f.name.replace(/\.okima\.json$/, ".m3u8"),
-        }), d.show));
+        }), d.show]);
       continue;
     }
     if (!folder && info.kind === "ignore") continue;
@@ -337,8 +430,7 @@ async function scan(env, db, d) {
         meta = JSON.parse(row.meta || "{}");
       }
       if (env.AUTO_IMPORT !== "off" && !meta.manual && (!meta.automatic || (env.GEMINI_API_KEY && !meta.metadataLocalized)))
-        ops.push(db.stmt("INSERT OR IGNORE INTO jobs(task,data) SELECT ?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",
-          "meta:" + show, JSON.stringify({show, name}), show));
+        rows.jobs.push(["meta:" + show, JSON.stringify({show, name}), show]);
     }
     if (folder) {
       const data = {
@@ -348,49 +440,16 @@ async function scan(env, db, d) {
         dir: d.dir + "/" + f.name,
         token: null,
       };
-      ops.push(
-        db.stmt(
-          "INSERT OR REPLACE INTO dirs SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",
-          f.id,
-          d.root,
-          show,
-          data.dir,
-          show,
-        ),
-      );
-      ops.push(
-        db.stmt(
-          "INSERT OR IGNORE INTO jobs(task,data) SELECT ?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",
-          "scan:" + f.id,
-          JSON.stringify(data),
-          show,
-        ),
-      );
+      rows.dirs.push([f.id, show, data.dir]);
+      rows.jobs.push(["scan:" + f.id, JSON.stringify(data), show]);
     } else {
-      ops.push(
-        db.stmt(
-          `INSERT INTO media(id,drive,root,show,parent,name,season,ep,version,kind,size,hash,seen,added) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)
- ON CONFLICT(drive) DO UPDATE SET root=excluded.root,show=excluded.show,parent=excluded.parent,name=excluded.name,size=excluded.size,hash=excluded.hash,kind=excluded.kind,seen=max(coalesce(seen,0),excluded.seen),active=1,season=CASE WHEN manual THEN season ELSE excluded.season END,ep=CASE WHEN manual THEN ep ELSE excluded.ep END,version=CASE WHEN manual THEN version ELSE excluded.version END`,
-          uuid(),
-          f.id,
-          d.root,
-          show,
-          d.parent,
-          f.name,
-          info.season,
-          info.ep,
-          info.version,
-          info.kind,
-          +f.size || 0,
-          f.md5Checksum || null,
-          d.stamp,
-          now(),
-          show,
-        ),
-      );
+      rows.media.push([
+        uuid(), f.id, show, f.name, info.season, info.ep, info.version,
+        info.kind, +f.size || 0, f.md5Checksum || null,
+      ]);
     }
   }
-  for (let i = 0; i < ops.length; i += 30) await db.batch(ops.slice(i, i + 30));
+  await savePage(db, d, rows);
   if (page.nextPageToken) return { ...d, token: page.nextPageToken };
 }
 export async function tick(env, db, scansOnly = false, onlyId = null) {
@@ -457,8 +516,9 @@ export async function tick(env, db, scansOnly = false, onlyId = null) {
       // missing when a folder scan did not finish.
       const done = [];
       if (!d.partial) done.push(db.stmt(
-        "UPDATE media SET active=0 WHERE root=? AND seen<? AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND due=?) AND NOT EXISTS(SELECT 1 FROM jobs WHERE task LIKE 'scan:%' AND json_extract(data,'$.root')=? AND id<>? AND coalesce(json_extract(data,'$.partial'),0)=0)",
-        d.root, d.stamp, job.id, lock, d.root, job.id,
+        // Until the last folder is done the bound is -1, so no media row is read.
+        "UPDATE media SET active=0 WHERE root=? AND seen<(CASE WHEN EXISTS(SELECT 1 FROM jobs WHERE id=? AND due=?) AND NOT EXISTS(SELECT 1 FROM jobs WHERE task LIKE 'scan:%' AND json_extract(data,'$.root')=? AND id<>? AND coalesce(json_extract(data,'$.partial'),0)=0) THEN ? ELSE -1 END) AND active=1 AND (kind IS NOT 'part' OR seen<?)",
+        d.root, job.id, lock, d.root, job.id, d.stamp, d.stamp - PART_REFRESH,
       ));
       done.push(db.stmt("DELETE FROM jobs WHERE id=? AND due=?", job.id, lock));
       await db.batch(done);

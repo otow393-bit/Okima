@@ -1,5 +1,5 @@
 import "./member-upgrade.css";
-import { pendingPositions, sendPosition, flushPositions, clearPositions } from "./watch-save.mjs";
+import { pendingPositions, sendPosition, flushPositions, clearPositions, serverNow, clockedFetch } from "./watch-save.mjs";
 import "./metadata-search.css";
 import DriveManager from "./drive-manager.tsx";
 import React, { useState as state, useEffect as effect, useRef } from "react";
@@ -60,7 +60,7 @@ async function api(route: string, body?: any, signal?: AbortSignal) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           },
-      { signal, timeout: body === undefined ? 10000 : 60000,
+      { signal, fetcher: clockedFetch, timeout: body === undefined ? 10000 : 60000,
         retries: body === undefined && !route.startsWith("admin/") ? 1 : 0 },
     );
   } catch(e) {
@@ -1104,7 +1104,7 @@ function Watch({ s, m, list }: any) {
          (!attempted&&!force))return;
       const pos=Math.min(v.duration,v.currentTime);
       if((lastQueued>0&&Math.abs(lastQueued-pos)<0.25) || (!force&&Math.abs(lastSaved-pos)<1))return;
-      const stamp=Math.max(Date.now(),lastStamp+1);lastStamp=stamp;lastQueued=pos;
+      const stamp=Math.max(serverNow(),lastStamp+1);lastStamp=stamp;lastQueued=pos;
       void sendPosition(account,{id:m.id,pos,duration:v.duration,at:stamp}).then((ok:boolean)=>{
         if(ok)lastSaved=pos;
         else if(stamp===lastStamp)lastQueued=-1;
@@ -1133,7 +1133,7 @@ function Watch({ s, m, list }: any) {
       seek(v.currentTime);
       if(!v.paused){
         attempted=true;
-        if(Date.now()-last>30000){last=Date.now();persist(true);}
+        if(serverNow()-last>30000){last=serverNow();persist(true);}
       }
     };
     const markPlaying=()=>{attempted=true;};
