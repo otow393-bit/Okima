@@ -1,3 +1,4 @@
+import {roots as driveRoots} from "./library-rules.mjs";
 import { clean } from "./anime.mjs";
 import { enrich } from "./metadata.mjs";
 import catalog from "./catalog.json" with { type: "json" };
@@ -73,6 +74,10 @@ export async function mergeDuplicates(db) {
     const list = kept.get(key) || kept.set(key, []).get(key);
     const main = list.find((m) => sameWork(m.info, r.info));
     if (!main) { list.push(r); continue; }
+    // Never discard editorial data or merge drafts into published content.
+    if (!main.source || !r.source || main.hidden !== r.hidden || main.info.manual || r.info.manual ||
+        main.meta !== r.meta || r.featured || !r.info.aniId ||
+        await db.one("SELECT 1 FROM marks WHERE show=? LIMIT 1",r.id)) continue;
     await db.batch([
       db.stmt("UPDATE media SET show=? WHERE show=?", main.id, r.id),
       db.stmt("UPDATE dirs SET show=? WHERE show=?", main.id, r.id),
@@ -121,7 +126,7 @@ async function registerEntry(env, db, f, folder) {
   } else {
     const seed = Object.hasOwn(catalog, name) ? catalog[name] : {};
     const prior = await db.one("SELECT payload FROM titles WHERE drive_id=?", f.id);
-    meta = { title: name, movie: !folder, ...seed, ...JSON.parse(prior?.payload || "{}") };
+    meta = { title: name, movie: !folder && !/(?:s\d+e\d+|\bep?\d+|قسمت\s*\d+| - \d+)/i.test(f.name), ...seed, ...JSON.parse(prior?.payload || "{}") };
     // The exclusion is checked again inside the write, so deletion while
     // this page is in flight cannot recreate the show.
     const row = await db.one(
@@ -161,10 +166,11 @@ export async function addNewFiles(env, db) {
     if (!(token = page.nextPageToken)) break;
   }
   if (!found.length) return 0;
+  await ensureDirScan(db);
   await ensureRemovalTable(db);
-  const roots = String(env.FOLDER_ID || "").split(",").map((x) => x.trim());
+  const roots = driveRoots(env);
   const ids = JSON.stringify([...new Set(found.flatMap((f) => [f.id, f.parents[0]]))]);
-  const dirs = new Map((await db.all("SELECT id,root,show,dir FROM dirs WHERE id IN (SELECT value FROM json_each(?))", ids)).map((x) => [x.id, x]));
+  const dirs = new Map((await db.all("SELECT id,root,show,dir FROM dirs WHERE id IN (SELECT value FROM json_each(?)) AND EXISTS(SELECT 1 FROM dir_scan g WHERE g.id=dirs.id AND g.root=dirs.root)", ids)).map((x) => [x.id, x]));
   const known = new Set((await db.all("SELECT drive FROM media WHERE drive IN (SELECT value FROM json_each(?))", ids)).map((x) => x.drive));
 
   // New folders: season folders of a known anime, and new anime under a root.
@@ -212,11 +218,13 @@ export async function addNewFiles(env, db) {
     media.push([uuid(), f.id, dir.show, f.name, info.season, info.ep, info.version, info.kind,
       +f.size || 0, f.md5Checksum || null, dir.root, parent]);
   }
-  if (newDirs.length)
+  if (newDirs.length) {
     await db.run(
       `INSERT OR IGNORE INTO dirs(id,root,show,dir) SELECT ${[0, 1, 2, 3].map(field).join(",")} FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM shows WHERE id=${field(2)})`,
       JSON.stringify(newDirs),
     );
+    await db.run("INSERT OR IGNORE INTO dir_scan SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),? FROM json_each(?)",now(),JSON.stringify(newDirs));
+  }
   if (media.length)
     await db.run(
       `INSERT OR IGNORE INTO media(id,drive,show,name,season,ep,version,kind,size,hash,root,parent,seen,added) SELECT ${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(field).join(",")},?,? FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM shows WHERE id=${field(2)})`,
@@ -320,7 +328,8 @@ function numbers(base, dir) {
     (cross ? +cross[2] : undefined) ??
     bareEpisode(text, (folders[0] || "").replace(/\[[^\]]*\]|\([^)]*\)/g, " ").split("|")[0].trim()) ??
     near.map((f) => firstMatch([EPISODE, /^\s*(\d{1,3})\s*$/], f)).find((n) => n !== undefined);
-  return { season: season ?? 1, ep: ep ?? 1 };
+  const special=base.match(/(?:^|[\s_-]|e|ep|قسمت\s*)(\d{1,4}\.\d{1,2})(?=$|[\s_\[(-])/i);
+  return { season: season ?? 1, ep: special && +special[1].split(".")[0]===ep ? +special[1] : ep ?? 1 };
 }
 export function parse(name, dir = "") {
   let ext = name.split(".").pop().toLowerCase(),
@@ -345,7 +354,7 @@ export function parse(name, dir = "") {
     ep,
     version:
       [
-        ...(dir + " " + base).matchAll(
+        ...(dir + " " + base).replaceAll("_"," ").matchAll(
           /\b(?:\d{3,4}p|4K|HEVC|x26[45]|remux|BluRay|WEB-DL|JP|EN|FA|AR|dual|dub|AV1|10bit)\b/gi,
         ),
       ]
@@ -402,8 +411,11 @@ export async function ensureRemovalTable(db) {
 
 export async function removeShow(db, id) {
   await ensureRemovalTable(db);
+  await ensureDirScan(db);
   const row = await db.one("SELECT id,source FROM shows WHERE id=?", id);
   if (!row) return false;
+  await db.run("CREATE TABLE IF NOT EXISTS seen(uid TEXT,media TEXT,best REAL,done INTEGER,PRIMARY KEY(uid,media))");
+  await db.run("CREATE TABLE IF NOT EXISTS downloads(uid TEXT,media TEXT,n INTEGER,stamp INTEGER,PRIMARY KEY(uid,media))");
   // D1 batch is atomic. The source ID stays excluded on every future Drive scan.
   await db.batch([
     db.stmt("INSERT OR IGNORE INTO removed_sources SELECT source,? FROM shows WHERE id=? AND source IS NOT NULL AND source<>''", now(), id),
@@ -411,6 +423,8 @@ export async function removeShow(db, id) {
     db.stmt("INSERT OR IGNORE INTO removed_sources SELECT drive,? FROM media WHERE show=?", now(), id),
     db.stmt("DELETE FROM jobs WHERE json_extract(data,'$.show')=? OR json_extract(data,'$.parent') IN (SELECT id FROM dirs WHERE show=?) OR json_extract(data,'$.drive') IN (SELECT drive FROM media WHERE show=?) OR task=?", id, id, id, "meta:" + id),
     db.stmt("DELETE FROM tickets WHERE media IN (SELECT id FROM media WHERE show=?)", id),
+    db.stmt("DELETE FROM seen WHERE media IN (SELECT id FROM media WHERE show=?)", id),
+    db.stmt("DELETE FROM downloads WHERE media IN (SELECT id FROM media WHERE show=?)", id),
     db.stmt("DELETE FROM history WHERE media IN (SELECT id FROM media WHERE show=?)", id),
     db.stmt("DELETE FROM media_config WHERE id IN (SELECT id FROM media WHERE show=?)", id),
     db.stmt("DELETE FROM probes WHERE parent IN (SELECT id FROM dirs WHERE show=?)", id),
@@ -420,6 +434,7 @@ export async function removeShow(db, id) {
     db.stmt("DELETE FROM lookups WHERE drive_id=(SELECT source FROM shows WHERE id=?) OR drive_id IN (SELECT drive FROM media WHERE show=?)", id, id),
     db.stmt("DELETE FROM images WHERE id IN (SELECT substr(json_extract(meta,'$.cover'),12) FROM shows WHERE id=? AND json_extract(meta,'$.cover') LIKE '/api/image/%' UNION SELECT substr(json_extract(meta,'$.banner'),12) FROM shows WHERE id=? AND json_extract(meta,'$.banner') LIKE '/api/image/%') AND NOT EXISTS(SELECT 1 FROM shows s WHERE s.id<>? AND instr(s.meta,'/api/image/'||images.id)>0)", id, id, id),
     db.stmt("DELETE FROM media WHERE show=?", id),
+    db.stmt("DELETE FROM dir_scan WHERE id IN (SELECT id FROM dirs WHERE show=?)", id),
     db.stmt("DELETE FROM dirs WHERE show=?", id),
     db.stmt("DELETE FROM shows WHERE id=?", id),
   ]);
@@ -446,11 +461,15 @@ export async function scanStatus(env, db) {
   ))?.error || ""};
 }
 
+async function ensureDirScan(db){
+  await db.run("CREATE TABLE IF NOT EXISTS dir_scan(id TEXT PRIMARY KEY, root TEXT, stamp INTEGER)");
+}
 export async function start(env, db, manual = false) {
-  const roots = [...new Set(String(env.FOLDER_ID || "").split(",").map(x => x.trim()))];
-  if (roots.some(root => !/^[\w-]{5,150}$/.test(root) || root.includes("REPLACE")))
+  const roots = driveRoots(env);
+  if (!roots.length || roots.some(root => !/^[\w-]{5,150}$/.test(root) || root.includes("REPLACE")))
     throw Error("FOLDER_ID");
   await ensureRemovalTable(db);
+  await ensureDirScan(db);
   if (!(await db.one("SELECT 1 FROM jobs WHERE task LIKE 'scan:%'"))) await mergeDuplicates(db);
   for (const root of roots) {
     // A failed job used to block this root forever. Restart exhausted pages
@@ -478,6 +497,8 @@ async function savePage(db, d, { dirs, jobs, media }) {
       `INSERT OR REPLACE INTO dirs SELECT ${field(0)},?,${field(1)},${field(2)} FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM shows WHERE id=${field(1)})`,
       d.root, JSON.stringify(dirs),
     ));
+  if (dirs.length && !d.partial)
+    ops.push(db.stmt("INSERT OR REPLACE INTO dir_scan SELECT json_extract(value,'$[0]'),?,? FROM json_each(?)",d.root,d.stamp,JSON.stringify(dirs)));
   if (jobs.length)
     ops.push(db.stmt(
       `INSERT OR IGNORE INTO jobs(task,data) SELECT ${field(0)},${field(1)} FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM shows WHERE id=${field(2)})`,
@@ -615,6 +636,7 @@ export async function tick(env, db, scansOnly = false, onlyId = null, othersOnly
         if (f.trashed || !f.parents?.includes(d.root))
           throw Error("Folder moved");
       }
+      if (!d.partial) await ensureDirScan(db);
       const more = await scan(env, db, d);
       if (more) {
         await db.run(
@@ -635,6 +657,9 @@ export async function tick(env, db, scansOnly = false, onlyId = null, othersOnly
         "UPDATE media SET active=0 WHERE root=? AND seen<(CASE WHEN EXISTS(SELECT 1 FROM jobs WHERE id=? AND due=?) AND NOT EXISTS(SELECT 1 FROM jobs WHERE task LIKE 'scan:%' AND json_extract(data,'$.root')=? AND id<>? AND coalesce(json_extract(data,'$.partial'),0)=0) THEN ? ELSE -1 END) AND active=1 AND (kind IS NOT 'part' OR seen<?)",
         d.root, job.id, lock, d.root, job.id, d.stamp, d.stamp - PART_REFRESH,
       ));
+      if(!d.partial) done.push(db.stmt(
+        "DELETE FROM dir_scan WHERE root=? AND stamp<? AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND due=?) AND NOT EXISTS(SELECT 1 FROM jobs WHERE task LIKE 'scan:%' AND json_extract(data,'$.root')=? AND id<>? AND coalesce(json_extract(data,'$.partial'),0)=0)",
+        d.root,d.stamp,job.id,lock,d.root,job.id));
       done.push(db.stmt("DELETE FROM jobs WHERE id=? AND due=?", job.id, lock));
       await db.batch(done);
       return true;

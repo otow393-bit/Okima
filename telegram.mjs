@@ -1,3 +1,4 @@
+import {playable} from "./library-rules.mjs";
 // Telegram Mini App: authenticated identities, optional pairing and Bot API.
 const utf8 = s => new TextEncoder().encode(s);
 const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2,"0")).join("");
@@ -269,22 +270,28 @@ export async function notifyTelegram(env,db){
   const at=clock();
   // On an open site members have no approval role but still get their alerts.
   const open=+(await siteOpen(env,db)), admin=env.ADMIN_SUB||"";
+  // Old versions discarded receipts after 30 days. Freeze the migration
+  // boundary once, so existing users are not flooded with historical releases.
+  await db.run("INSERT OR IGNORE INTO telegram_settings(k,value) VALUES('delivery_floor',?)",String(at-30*86400000));
   const rows=await db.all(`SELECT a.tg_id,s.id show,s.name,json_extract(s.meta,'$.title') title,m.season,m.ep,min(m.added) added
     FROM telegram_accounts a JOIN members u ON u.id=a.member LEFT JOIN roles r ON r.id=u.id
     JOIN fav f ON f.uid=u.id JOIN shows s ON s.id=f.show JOIN media m ON m.show=s.id
-    WHERE (r.id IS NOT NULL OR ?=1 OR u.id=?) AND a.notify=1 AND u.blocked=0 AND s.hidden=0 AND m.active=1 AND m.kind='video' AND m.name NOT LIKE '%_variant%.m3u8'
-      AND NOT EXISTS(SELECT 1 FROM telegram_deliveries d WHERE d.tg_id=a.tg_id AND d.show=s.id AND d.season=m.season AND d.ep=m.ep)
+    WHERE (r.id IS NOT NULL OR ?=1 OR u.id=?) AND a.notify=1 AND u.blocked=0 AND s.hidden=0 AND ${playable(env)}
+      AND NOT EXISTS(SELECT 1 FROM telegram_deliveries d WHERE d.tg_id=a.tg_id AND d.show=s.id AND d.season=m.season AND d.ep=m.ep AND (d.stamp>=0 OR -d.stamp>?))
     GROUP BY a.tg_id,s.id,m.season,m.ep
-    HAVING min(m.added)>max(f.since,a.notify_since) AND min(m.added)>?
-    ORDER BY added LIMIT 3`,open,admin,at-7*86400000);
+    HAVING min(m.added)>max(f.since,a.notify_since,CAST((SELECT value FROM telegram_settings WHERE k='delivery_floor') AS INTEGER))
+    ORDER BY added,a.tg_id LIMIT 3`,open,admin,at);
   let count=0;
   for(const row of rows){
-    const claim=await db.run("INSERT OR IGNORE INTO telegram_deliveries SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM telegram_accounts a JOIN members u ON u.id=a.member LEFT JOIN roles r ON r.id=u.id JOIN fav f ON f.uid=u.id JOIN shows s ON s.id=f.show WHERE (r.id IS NOT NULL OR ?=1 OR u.id=?) AND a.tg_id=? AND a.notify=1 AND u.blocked=0 AND s.id=? AND s.hidden=0)",row.tg_id,row.show,row.season,row.ep,at,open,admin,row.tg_id,row.show);
+    const claim=await db.run("INSERT OR IGNORE INTO telegram_deliveries SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM telegram_accounts a JOIN members u ON u.id=a.member LEFT JOIN roles r ON r.id=u.id JOIN fav f ON f.uid=u.id JOIN shows s ON s.id=f.show WHERE (r.id IS NOT NULL OR ?=1 OR u.id=?) AND a.tg_id=? AND a.notify=1 AND u.blocked=0 AND s.id=? AND s.hidden=0) ON CONFLICT(tg_id,show,season,ep) DO UPDATE SET stamp=excluded.stamp WHERE stamp<0 AND -stamp<=?",row.tg_id,row.show,row.season,row.ep,-(at+120000),open,admin,row.tg_id,row.show,at);
     if(!claim.meta.changes)continue;
     const send=await botApi(env,"sendMessage",{chat_id:row.tg_id,text:"قسمت جدید در اوکیما 🔴\n"+clean(row.title||row.name,150)+"\nفصل "+row.season+" · قسمت "+row.ep,reply_markup:launchMarkup(env,row.show)});
-    if(send.ok)count++;
-    else if(send.status===403)await db.run("UPDATE telegram_accounts SET notify=0 WHERE tg_id=?",row.tg_id);
-    else if(send.status===429 || send.status>=500)await db.run("DELETE FROM telegram_deliveries WHERE tg_id=? AND show=? AND season=? AND ep=?",row.tg_id,row.show,row.season,row.ep);
+    if(send.ok){
+      await db.run("UPDATE telegram_deliveries SET stamp=? WHERE tg_id=? AND show=? AND season=? AND ep=?",clock(),row.tg_id,row.show,row.season,row.ep);
+      count++;
+    } else if(send.status===403)await db.run("UPDATE telegram_accounts SET notify=0 WHERE tg_id=?",row.tg_id);
+    // Failed and interrupted sends are reclaimable once their lease expires.
+    else if(send.status===429) break;
   }
   return count;
 }
@@ -297,7 +304,7 @@ export async function telegramMaintenance(env,db){
     db.stmt("DELETE FROM telegram_login_hashes WHERE expires<?",at),
     db.stmt("DELETE FROM telegram_links WHERE expires<?",at),
     db.stmt("DELETE FROM telegram_updates WHERE stamp<?",at-7*86400000),
-    db.stmt("DELETE FROM telegram_deliveries WHERE stamp<? OR NOT EXISTS(SELECT 1 FROM telegram_accounts WHERE tg_id=telegram_deliveries.tg_id) OR NOT EXISTS(SELECT 1 FROM shows WHERE id=telegram_deliveries.show)",at-30*86400000),
+    db.stmt("DELETE FROM telegram_deliveries WHERE NOT EXISTS(SELECT 1 FROM telegram_accounts a JOIN fav f ON f.uid=a.member WHERE a.tg_id=telegram_deliveries.tg_id AND f.show=telegram_deliveries.show) OR NOT EXISTS(SELECT 1 FROM shows WHERE id=telegram_deliveries.show)"),
   ]);
 }
 export async function deleteTelegramAccount(db,uid){

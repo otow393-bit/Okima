@@ -67,7 +67,7 @@ export function flushPositions(account,fetcher=globalThis.fetch,storage=getStora
     for(const row of pendingPositions(account,storage)){
       // Never replay an older local snapshot if a newer one has been staged.
       if(!pendingPositions(account,storage).some(x=>x.id===row.id&&x.at===row.at))continue;
-      if(!await sendPosition(account,row,fetcher,storage)&&pendingPositions(account,storage).some(x=>x.id===row.id&&x.at===row.at))break;
+      await sendPosition(account,row,fetcher,storage);
     }
   })().finally(()=>flushing.delete(account));
   flushing.set(account,operation);

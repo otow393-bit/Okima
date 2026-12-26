@@ -1,3 +1,4 @@
+import {playable,canonicalStatus,statuses} from "./library-rules.mjs";
 import { feedbackConfigured, deliverFeedback } from "./feedback.mjs";
 import { manageDrive } from "./drive-manager.mjs";
 import { drive } from "./sync.mjs";
@@ -29,7 +30,7 @@ function redirect(url, ...cookies) {
   return new Response(null, { status: 303, headers });
 }
 async function requestJSON(url, opts) {
-  const r = await fetch(url, opts);
+  const r = await fetch(url, {...opts,signal:AbortSignal.timeout(12000)});
   if (!r.ok) throw Error("upstream error");
   return r.json();
 }
@@ -182,6 +183,14 @@ async function route(req, env) {
     });
     return json({ queued: true }, 202);
   }
+  const destination = value => {
+    try {
+      const u=new URL(value||"/",env.ORIGIN);
+      if(u.origin===env.ORIGIN && /^\/(?:browse|account|alerts|history|anime\/[\w-]+|watch\/[\w-]+\/[\w-]+)?$/.test(u.pathname))
+        return u.pathname+u.search;
+    } catch {}
+    return "/";
+  };
   const callback = env.ORIGIN + "/api/callback";
   if (p === "/api/login") {
     const state = random();
@@ -196,16 +205,17 @@ async function route(req, env) {
     return redirect(
       "https://accounts.google.com/o/oauth2/v2/auth?" + params,
       cookie("state", state, 600),
+      cookie("next",encodeURIComponent(destination(q.next).slice(0,800)),600),
     );
   }
   if (p === "/api/callback") {
     const code = url.searchParams.get("code");
-    if (
-      !code ||
-      !cookies["__Host-state"] ||
-      url.searchParams.get("state") !== cookies["__Host-state"]
-    )
-      return json({}, 403);
+    if (!cookies["__Host-state"] || q.state!==cookies["__Host-state"]) return json({},403);
+    let next="/";
+    try{next=destination(decodeURIComponent(cookies["__Host-next"]||""));}catch{}
+    const failed=reason=>redirect(next+(next.includes("?")?"&":"?")+"loginError="+reason,cookie("state","",0),cookie("next","",0));
+    if(!code) return failed("cancelled");
+    try {
     const token = await requestJSON("https://oauth2.googleapis.com/token", {
       method: "POST",
       body: new URLSearchParams({
@@ -221,7 +231,8 @@ async function route(req, env) {
       { headers: { Authorization: "Bearer " + token.access_token } },
     );
     if (!user.sub || !user.email || user.email_verified !== true)
-      return json({}, 403);
+      return failed("google");
+    if((await db.one("SELECT blocked FROM members WHERE id=?",user.sub))?.blocked) return failed("blocked");
     const value = random();
     await env.DB.batch([
       env.DB.prepare(
@@ -229,8 +240,8 @@ async function route(req, env) {
       ).bind(user.sub, user.email),
       env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(Date.now()),
       env.DB.prepare(
-        "INSERT INTO sessions(key,member,expires) VALUES (?,?,?)",
-      ).bind(await digest(value), user.sub, Date.now() + 604800000),
+        "INSERT INTO sessions(key,member,expires) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM members WHERE id=? AND blocked=0)",
+      ).bind(await digest(value), user.sub, Date.now() + 604800000,user.sub),
     ]);
     await db.run(
       "INSERT OR REPLACE INTO devices VALUES(?,?)",
@@ -238,11 +249,13 @@ async function route(req, env) {
       (req.headers.get("User-Agent") || "").slice(0, 220),
     );
     return redirect(
-      "/",
+      next,
+      cookie("next","",0),
       cookie("state", "", 0),
       clearTelegramCookie(),
       cookie("okima", value, 604800),
     );
+    } catch {return failed("google");}
   }
   if (
     p === "/api/logout" &&
@@ -286,7 +299,7 @@ async function route(req, env) {
   const admin = owner || role === "editor";
   if (p === "/api/admin/session")
     return json({ admin, role, email: owner ? null : user?.email });
-  if (management && !admin) return json({}, 403);
+  if (management && !admin) return json({error:"admin_session"}, 403);
   if (p === "/api/admin/drive-manager") return owner ? manageDrive(env,req,drive) : json({},403);
   if (p === "/api/telegram/pair" && post)
     return claimPairCode(req,env,db,user,sid);
@@ -304,6 +317,7 @@ async function route(req, env) {
     return p === "/api/me" ? json({ pending: true, telegram: telegramMe }) : json({}, 403);
   if (p === "/api/me")
     return json({
+      downloadEnabled: env.DOWNLOAD_ENABLED!=="off",
       guest: !uid && !(await loginRequired(db)),
       email: user?.email,
       telegram: telegramMe,
@@ -324,7 +338,7 @@ async function route(req, env) {
     });
   if (!uid && (!guestRoute(p) || (await loginRequired(db))))
     return json({}, 401);
-  if (p.startsWith("/api/play/")) return stream(req, env, db, key, p);
+  if (p.startsWith("/api/play/")) return stream(req, env, db, key, p, uid);
   if (p.startsWith("/api/image/")) {
     if (/^(avatar|profile-cover):/.test(p.split("/").pop())) return json({}, 404);
     const img = await db.one(
@@ -427,6 +441,7 @@ async function route(req, env) {
       );
   if (p === "/api/feedback" && post) return deliverFeedback(env,db,uid,b);
   if (p === "/api/account" && post) {
+    if(typeof b.name==="string" && b.name.length>90) return json({error:"name_length"},400);
     if (
       Object.entries(b).some(
         ([k, v]) =>
@@ -506,7 +521,7 @@ async function route(req, env) {
   const fields = "s.id,s.name,s.meta,s.updated,s.hidden,s.featured";
   const offset = Math.min(100000, Math.max(0, parseInt(q.offset) || 0));
   const visible =
-    "s.hidden=0 AND EXISTS(SELECT 1 FROM media WHERE show=s.id AND kind='video' AND active=1)";
+    `s.hidden=0 AND EXISTS(SELECT 1 FROM media m WHERE m.show=s.id AND ${playable(env)})`;
   if (p === "/api/genres" && !post) return json(await genreIndex(db, visible));
   const discovery = p === "/api/search" && post;
   if (p === "/api/list" || p === "/api/admin/list" || discovery) {
@@ -547,8 +562,9 @@ async function route(req, env) {
       args.push(norm(q.q));
     }
     if (q.status) {
-      cond.push("json_extract(meta,'$.status')=?");
-      args.push(q.status);
+      const code=canonicalStatus(q.status);
+      cond.push("lower(json_extract(meta,'$.status')) IN (SELECT lower(value) FROM json_each(?))");
+      args.push(JSON.stringify([code,...(Object.hasOwn(statuses,code)?statuses[code]:[])]));
     }
     if (q.year) {
       cond.push("CAST(json_extract(meta,'$.year') AS TEXT)=?");
@@ -563,18 +579,22 @@ async function route(req, env) {
         );
         args.push(q[k]);
       }
-    for (const k of ["quality", "lang"])
-      if (q[k]) {
-        cond.push(
-          "EXISTS(SELECT 1 FROM media WHERE show=s.id AND active=1 AND instr(lower(version||' '||name||' '||coalesce((SELECT version FROM probes WHERE parent=media.parent AND name=media.name),'')),lower(?))>0)",
-        );
-        args.push(
-          q[k].replace(/[۰-۹٠-٩]/g, (c) => String(c.charCodeAt(0) % 16)),
-        );
+    if(q.quality || q.lang) {
+      const tests=[];
+      for(const k of ["quality","lang"]) if(q[k]){
+        let value=q[k].trim().toLowerCase().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)%16));
+        const group=k==="lang"?[["fa","fas","per","farsi","فارسی"],["ja","jp","jpn","japanese","ژاپنی"],["en","eng","english","انگلیسی"],["ar","ara","arabic","عربی"]].find(a=>a.includes(value)):null;
+        const terms=group||(/^\d{3,4}p?$/.test(value)?[value.replace(/p$/,""),value.replace(/p$/,"")+"p"]:[value]);
+        let hay="lower(coalesce(m.version,'')||' '||coalesce(m.name,'')||' '||coalesce(pr.version,''))";
+        for(const ch of ["_","-",".","[","]","(",")","/","|",","])hay="replace("+hay+",'"+ch+"',' ')";
+        tests.push("("+terms.map(()=> "instr(' '||"+hay+"||' ',?)>0").join(" OR ")+")");
+        args.push(...terms.map(x=>" "+x+" "));
       }
+      cond.push(`EXISTS(SELECT 1 FROM media m LEFT JOIN probes pr ON pr.parent=m.parent AND pr.name=m.name WHERE m.show=s.id AND ${playable(env)} AND ${tests.join(" AND ")})`);
+    }
     const sorts = {
       score: "json_extract(meta,'$.score') DESC",
-      name: "s.name COLLATE NOCASE",
+      name: "coalesce(nullif(trim(json_extract(s.meta,'$.title')),''),s.name) COLLATE NOCASE",
       popular: "views DESC",
       latest: "last DESC",
     };
@@ -587,7 +607,7 @@ async function route(req, env) {
       const query = q.q || "",
         smart = b.smart === true && !!query;
       const sql =
-        "SELECT s.id,s.name,s.meta,(SELECT max(added) FROM media WHERE show=s.id AND active=1 AND kind='video') last," +
+        `SELECT s.id,s.name,s.meta,(SELECT max(added) FROM media m WHERE m.show=s.id AND ${playable(env)}) last,` +
         (q.sort === "popular"
           ? "(SELECT count(*) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id) views,"
           : "") +
@@ -612,7 +632,7 @@ async function route(req, env) {
       );
     }
     const rows = await db.all(
-      `SELECT ${fields},f.since,(SELECT max(added) FROM media WHERE show=s.id AND active=1 AND kind='video') last,
+      `SELECT ${fields},f.since,(SELECT max(added) FROM media m WHERE m.show=s.id AND ${playable(env)}) last,
  (SELECT count(*) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id) views,
  (SELECT h.pos/max(h.duration,1) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id AND h.uid=? ORDER BY stamp DESC LIMIT 1) progress
  FROM shows s LEFT JOIN fav f ON f.show=s.id AND f.uid=? WHERE ${cond.join(" AND ")} ORDER BY ${sort},s.id LIMIT 24 OFFSET ?`,
@@ -627,25 +647,26 @@ async function route(req, env) {
   if (p === "/api/stats" && !post) {
     await ensureStats(db);
     // One row per episode: several versions of an episode count once.
-    const w="WITH w AS (SELECT m.show,m.season,m.ep,max(max(h.pos,coalesce(v.best,0))) best,max(coalesce(v.done,0) OR h.pos>=h.duration*0.96) done,max(h.stamp) stamp FROM history h JOIN media m ON m.id=h.media LEFT JOIN seen v ON v.uid=h.uid AND v.media=h.media WHERE h.uid=? AND m.kind='video' GROUP BY m.show,m.season,m.ep) ";
+    const w=`WITH w AS (SELECT m.show,m.season,m.ep,max(max(h.pos,coalesce(v.best,0))) best,max(coalesce(v.done,0) OR h.pos>=h.duration*0.96) done,max(h.stamp) stamp FROM history h JOIN media m ON m.id=h.media LEFT JOIN seen v ON v.uid=h.uid AND v.media=h.media WHERE h.uid=? AND ${playable(env)} GROUP BY m.show,m.season,m.ep) `;
     const totals=await db.one(w+"SELECT coalesce(sum(best),0) seconds,coalesce(sum(done),0) episodes FROM w",uid);
-    const shows=await db.all(w+"SELECT s.id,coalesce(json_extract(s.meta,'$.title'),s.name) title,json_extract(s.meta,'$.cover') cover,(SELECT count(*) FROM (SELECT DISTINCT season,ep FROM media WHERE show=s.id AND active=1 AND kind='video')) total,sum(w.done AND EXISTS(SELECT 1 FROM media a WHERE a.show=w.show AND a.season IS w.season AND a.ep IS w.ep AND a.active=1 AND a.kind='video')) done,max(w.stamp) stamp FROM w JOIN shows s ON s.id=w.show WHERE s.hidden=0 GROUP BY s.id ORDER BY stamp DESC",uid);
-    const d=await db.one("SELECT coalesce(sum(n),0) n FROM downloads WHERE uid=?",uid);
+    const shows=await db.all(w+`SELECT s.id,coalesce(json_extract(s.meta,'$.title'),s.name) title,json_extract(s.meta,'$.cover') cover,(SELECT count(*) FROM (SELECT DISTINCT season,ep FROM media m WHERE m.show=s.id AND ${playable(env)})) total,sum(w.done AND EXISTS(SELECT 1 FROM media a WHERE a.show=w.show AND a.season IS w.season AND a.ep IS w.ep AND  ${playable(env,'a')})) done,max(w.stamp) stamp FROM w JOIN shows s ON s.id=w.show WHERE s.hidden=0 GROUP BY s.id ORDER BY stamp DESC`,uid);
+    const d=await db.one("SELECT coalesce(sum(d.n),0) n FROM downloads d JOIN media m ON m.id=d.media WHERE d.uid=?",uid);
     return json({...totals,downloads:d.n,shows:shows.filter(x=>x.total>0)});
   }
   if (p === "/api/history" && !post) {
+    await ensureStats(db);
     const limit = Math.min(50,Math.max(1,parseInt(q.limit)||50));
     const filter=q.view==="progress"?" AND h.duration>0 AND h.pos>0 AND h.pos/h.duration<0.96":
       q.view==="completed"?" AND h.duration>0 AND h.pos/h.duration>=0.96":"";
     const show=q.show ? " AND m.show=?" : "";
     return json(await db.all(
-      "SELECT h.*,m.show,m.name,m.ep,m.season,m.version,coalesce(json_extract(s.meta,'$.title'),s.name) title,json_extract(s.meta,'$.cover') cover,json_extract(s.meta,'$.banner') banner FROM history h JOIN media m ON m.id=h.media JOIN shows s ON s.id=m.show WHERE h.uid=? AND m.active=1 AND m.kind='video' AND s.hidden=0"+filter+show+" ORDER BY h.stamp DESC,h.media DESC LIMIT ? OFFSET ?",
+      `SELECT h.*,coalesce(v.done,0) watched,m.show,m.name,m.ep,m.season,m.version,coalesce(json_extract(s.meta,'$.title'),s.name) title,json_extract(s.meta,'$.cover') cover,json_extract(s.meta,'$.banner') banner FROM history h JOIN media m ON m.id=h.media JOIN shows s ON s.id=m.show LEFT JOIN seen v ON v.uid=h.uid AND v.media=h.media WHERE h.uid=? AND ${playable(env)} AND s.hidden=0`+filter+show+" ORDER BY h.stamp DESC,h.media DESC LIMIT ? OFFSET ?",
       uid,...(q.show?[String(q.show)]:[]),limit,offset));
   }
   if (p === "/api/alerts")
     return json(
       await db.all(
-        "SELECT m.show,m.season,m.ep,max(m.added) added,json_extract(s.meta,'$.title') title FROM fav f JOIN shows s ON s.id=f.show JOIN media m ON m.show=s.id WHERE f.uid=? AND s.hidden=0 AND m.active=1 AND m.kind='video' AND m.added>f.since GROUP BY m.show,m.season,m.ep ORDER BY added DESC LIMIT 50",
+        `SELECT m.show,m.season,m.ep,min(m.added) added,json_extract(s.meta,'$.title') title FROM fav f JOIN shows s ON s.id=f.show JOIN media m ON m.show=s.id WHERE f.uid=? AND s.hidden=0 AND ${playable(env)} GROUP BY m.show,m.season,m.ep HAVING min(m.added)>f.since ORDER BY added DESC LIMIT 50`,
         uid,
       ),
     );
@@ -656,9 +677,9 @@ async function route(req, env) {
     );
     if (!s || (s.hidden && !management)) return json({}, 404);
     const entries = await db.all(
-      `SELECT m.id,m.name,m.season,m.ep,m.kind,CASE WHEN m.manual=1 THEN m.version ELSE coalesce(pr.version,m.version) END version,m.size,h.pos,h.duration,h.stamp progressStamp,coalesce(c.descr,pr.descr) descr FROM media m LEFT JOIN probes pr ON m.parent=pr.parent AND m.name=pr.name LEFT JOIN history h ON h.media=m.id AND h.uid=? LEFT JOIN media_config c ON c.id=m.id WHERE m.show=? AND m.active=1 AND m.kind IN (${management ? "'video','sub','archive'" : "'video','sub'"}) AND m.name NOT LIKE '%_variant%.m3u8' ORDER BY m.season,m.ep,m.version`,
+      `SELECT m.id,m.name,m.season,m.ep,m.kind,CASE WHEN m.manual=1 THEN m.version ELSE coalesce(pr.version,m.version) END version,m.size,h.pos,h.duration,h.stamp progressStamp,coalesce(c.descr,pr.descr) descr FROM media m LEFT JOIN probes pr ON m.parent=pr.parent AND m.name=pr.name LEFT JOIN history h ON h.media=m.id AND h.uid=? LEFT JOIN media_config c ON c.id=m.id WHERE m.show=? AND m.active=1 AND m.kind IN (${management ? "'video','sub','archive'" : "'video','sub'"}) AND (m.kind<>'video' OR ${playable(env)}) AND (m.root IS NULL OR m.root='' OR m.root IN (SELECT value FROM json_each(?))) ORDER BY m.season,m.ep,m.version`,
       uid,
-      id,
+      id,JSON.stringify(String(env.FOLDER_ID||"").split(",").map(x=>x.trim())),
     );
     return json({
       ...s,
@@ -675,7 +696,7 @@ async function route(req, env) {
   }
   if ((p === "/api/ticket" || p === "/api/progress") && post) {
     const m = await db.one(
-      "SELECT m.root,m.kind FROM media m JOIN shows s ON s.id=m.show WHERE m.id=? AND s.hidden=0 AND m.active=1 AND m.kind IN ('video','sub')",
+      "SELECT m.root,m.kind,m.name FROM media m JOIN shows s ON s.id=m.show WHERE m.id=? AND s.hidden=0 AND m.active=1 AND m.kind IN ('video','sub')",
       id,
     );
     if (
@@ -713,8 +734,12 @@ async function route(req, env) {
       );}catch{}
       return ok();
     }
-    if(b.download&&uid&&m.kind==="video")
-      try{await ensureStats(db);await db.run("INSERT INTO downloads VALUES(?,?,1,?) ON CONFLICT(uid,media) DO UPDATE SET n=n+1,stamp=excluded.stamp",uid,id,now());}catch{}
+    if(b.download && (env.DOWNLOAD_ENABLED==="off" || m.kind!=="video" || !/\.(mp4|m4v|mov|webm|mkv)$/i.test(m.name)))return json({},403);
+    if(b.download&&uid) await ensureStats(db);
+    if(typeof b.renew==="string"){
+      const result=await db.run("UPDATE tickets SET expires=? WHERE k=? AND media=? AND session=? AND expires>?",now()+14400000,b.renew,id,key,now());
+      return result.meta.changes?ok():json({},404);
+    }
     const t = uuid();
     await db.run(
       "INSERT INTO tickets SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM media WHERE id=?)",
@@ -784,7 +809,7 @@ async function route(req, env) {
     if (p === "/api/admin/user" && owner && id !== env.ADMIN_SUB) {
       // Any row in roles means "approved", so only an explicit role may write
       // one. Blocking or unblocking a pending user leaves them pending.
-      const newRole = ["member", "editor"].includes(b.role) ? b.role : null;
+      const newRole = !b.blocked && ["member", "editor"].includes(b.role) ? b.role : null;
       await db.batch([
         db.stmt("UPDATE members SET blocked=? WHERE id=?", +!!b.blocked, id),
         ...(newRole
@@ -886,27 +911,26 @@ async function route(req, env) {
     }
     if (
       p === "/api/admin/media" &&
-      Number.isInteger(b.ep) &&
-      Number.isInteger(b.season) &&
-      b.ep > 0 &&
-      b.season >= 0
+      Number.isFinite(b.ep) && b.ep>=0 && Number.isInteger(b.season) && b.season>=0
     ) {
-      await db.run(
-        "UPDATE media SET season=?,ep=?,version=?,manual=1 WHERE id=?",
-        b.season,
-        b.ep,
-        String(b.version).slice(0, 180),
-        id,
-      );
-      await db.run(
-        "INSERT OR REPLACE INTO media_config SELECT ?,? WHERE EXISTS(SELECT 1 FROM media WHERE id=?)",
-        id,
-        String(b.descr || "").slice(0, 2000),
-        id,
-      );
-      return ok();
+      const media=await db.one("SELECT show,kind,season,ep FROM media WHERE id=?",id);
+      if(!media)return json({},404);
+      const ops=[
+        db.stmt("UPDATE media SET season=?,ep=?,version=?,manual=1 WHERE id=?",b.season,b.ep,String(b.version||"").slice(0,180),id),
+        db.stmt("INSERT OR REPLACE INTO media_config SELECT ?,? WHERE EXISTS(SELECT 1 FROM media WHERE id=?)",id,String(b.descr||"").slice(0,2000),id)
+      ];
+      if(media.kind==="video" && b.saveMarks){
+        const times=[b.start,b.stop,b.ending].map(x=>Number(x||0));
+        if(times.some(x=>!Number.isFinite(x)||x<0)||times[0]>times[1])return json({},400);
+        if((media.season!==b.season||media.ep!==b.ep)&&await db.one("SELECT 1 FROM marks WHERE show=? AND season=? AND ep=?",media.show,b.season,b.ep))return json({error:"marks_conflict"},409);
+        ops.push(db.stmt("INSERT OR REPLACE INTO marks SELECT show,season,ep,?,?,? FROM media WHERE id=?",...times,id));
+        ops.push(db.stmt("DELETE FROM marks WHERE show=? AND season=? AND ep=? AND NOT EXISTS(SELECT 1 FROM media WHERE show=? AND season=? AND ep=? AND kind='video')",media.show,media.season,media.ep,media.show,media.season,media.ep));
+      }
+      const result=await db.batch(ops);
+      return result[0].meta.changes?ok():json({},404);
     }
     if (p === "/api/admin/marks") {
+      if(!await db.one("SELECT 1 FROM shows WHERE id=?",id))return json({},404);
       await db.run(
         "INSERT OR REPLACE INTO marks SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",
         id,
@@ -986,7 +1010,7 @@ export default {
     if (env.TELEGRAM_BOT_TOKEN) {
       const minute=new Date(evt.scheduledTime||now()).getUTCMinutes();
       try{
-        if(minute%5===0) await notifyTelegram(env,db);
+        await notifyTelegram(env,db);
         if(minute===30) await telegramMaintenance(env,db);
       }catch{console.warn("Telegram scheduled work delayed");}
     }

@@ -71,7 +71,7 @@ export function playlist(s) {
   }
   return s;
 }
-export async function stream(req, env, db, key, p) {
+export async function stream(req, env, db, key, p, uid) {
   const [, , , ticket, file] = p.split("/");
   let m = await db.one(
     "SELECT m.* FROM tickets t JOIN media m ON m.id=t.media JOIN shows s ON s.id=m.show WHERE t.k=? AND t.session=? AND t.expires>? AND s.hidden=0 AND m.active=1",
@@ -89,7 +89,7 @@ export async function stream(req, env, db, key, p) {
     return new Response(null, { status: 403 });
   if (file !== "main") {
     if (
-      !m.name.endsWith(".m3u8") ||
+      !m.name.toLowerCase().endsWith(".m3u8") ||
       !/^[\w.-]+\.(ts|m4s|m3u8|vtt)$/i.test(file)
     )
       return new Response(null, { status: 404 });
@@ -131,6 +131,15 @@ export async function stream(req, env, db, key, p) {
       }[ext] || "text/vtt; charset=utf-8",
   });
   if (download) {
+    // Count a successful transfer start once across range requests.
+    if(uid && res.body) try {
+      await db.run("CREATE TABLE IF NOT EXISTS download_starts(ticket TEXT PRIMARY KEY,expires INTEGER)");
+      await db.batch([
+        db.stmt("INSERT INTO downloads SELECT ?,?,1,? WHERE NOT EXISTS(SELECT 1 FROM download_starts WHERE ticket=?) AND EXISTS(SELECT 1 FROM media WHERE id=?) ON CONFLICT(uid,media) DO UPDATE SET n=n+1,stamp=excluded.stamp",uid,m.id,now(),ticket,m.id),
+        db.stmt("INSERT OR IGNORE INTO download_starts VALUES(?,?)",ticket,now()+14400000),
+        db.stmt("DELETE FROM download_starts WHERE expires<?",now())
+      ]);
+    } catch {console.warn("Download statistics unavailable");}
     const name = String(m.name).replace(/[\r\n]/g, "_");
     headers.set("Content-Disposition", "attachment; filename=\"video."+ext+"\"; filename*=UTF-8''"+encodeURIComponent(name).replace(/['()*]/g,c=>"%"+c.charCodeAt(0).toString(16)));
     headers.set("Content-Type", "application/octet-stream");

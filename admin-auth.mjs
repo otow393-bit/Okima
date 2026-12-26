@@ -83,7 +83,7 @@ export async function ownerAction(req, env, db, token, logout) {
   const minute = Math.floor(Date.now() / 60000);
   for (const [scope, cap] of [
     ["ip:" + (req.headers.get("CF-Connecting-IP") || "local"), 6],
-    ["all", 60],
+    // Independent per-source buckets prevent unrelated addresses locking each other out.
   ]) {
     const k = minute + ":login:" + scope;
     const row = await db.one(

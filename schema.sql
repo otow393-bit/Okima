@@ -41,3 +41,8 @@ CREATE TABLE IF NOT EXISTS telegram_deliveries(tg_id TEXT,show TEXT,season INTEG
 CREATE TABLE IF NOT EXISTS seen(uid TEXT,media TEXT,best REAL,done INTEGER,PRIMARY KEY(uid,media));
 CREATE TABLE IF NOT EXISTS downloads(uid TEXT,media TEXT,n INTEGER,stamp INTEGER,PRIMARY KEY(uid,media));
 INSERT OR IGNORE INTO seen SELECT uid,media,pos,pos>=duration*0.96 FROM history;
+
+CREATE TABLE IF NOT EXISTS dir_scan(id TEXT PRIMARY KEY,root TEXT,stamp INTEGER);
+CREATE INDEX IF NOT EXISTS dir_scan_root ON dir_scan(root,stamp);
+DELETE FROM seen WHERE NOT EXISTS(SELECT 1 FROM media WHERE media.id=seen.media);
+DELETE FROM downloads WHERE NOT EXISTS(SELECT 1 FROM media WHERE media.id=downloads.media);

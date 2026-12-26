@@ -3633,3 +3633,12 @@ html[dir="ltr"] .genre-grid a {
 .us-empty{text-align:center;padding:28px 12px}
 .us-empty a{color:var(--a)}
 @media(max-width:520px){.us-hero dl{grid-template-columns:repeat(2,1fr)}}
+
+.expired-admin{position:fixed;inset:0 0 auto;z-index:99999;padding:1rem;background:#48202a;color:white;text-align:center}
+.expired-admin a{text-decoration:underline}
+.poster.blank,.wide.blank{display:block;overflow:hidden;background-color:#271820;background-size:cover}
+.poster.blank{aspect-ratio:2/3}
+.vh-meta,.ep-pages,.us-time,progress,time,input[type=number]{font-variant-numeric:tabular-nums}
+input[type=number]{direction:ltr;text-align:start}
+
+.login-notice{position:relative;z-index:10;background:#471923;color:white;padding:1rem;text-align:center}

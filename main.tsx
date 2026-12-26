@@ -1,3 +1,4 @@
+import {canonicalStatus} from "./library-rules.mjs";
 import "./member-upgrade.css";
 import { pendingPositions, sendPosition, flushPositions, clearPositions, serverNow, clockedFetch } from "./watch-save.mjs";
 import "./metadata-search.css";
@@ -26,6 +27,7 @@ const t = (fa: string, en: string, ar: string) =>
   lang === "en" ? en : lang === "ar" ? ar : fa;
 document.documentElement.dir = lang === "en" ? "ltr" : "rtl";
 document.documentElement.lang = lang;
+const countLabel=(value:number)=>value?.toLocaleString(lang==="fa"?"fa-IR":lang==="ar"?"ar-EG":"en-US",{useGrouping:false});
 const error = t(
   "درخواست انجام نشد. اتصال و دسترسی را بررسی کن.",
   "Request failed. Check access.",
@@ -67,6 +69,8 @@ async function api(route: string, body?: any, signal?: AbortSignal) {
     if (e instanceof RequestFailure) e.message = connectionMessage(e.code);
     throw e;
   }
+  if(r.status===403 && r.data?.error==="admin_session")window.dispatchEvent(new Event("admin-expired"));
+  if(r.data?.error==="marks_conflict")throw Error("قسمت مقصد زمان‌بندی دارد. ابتدا اطلاعات مقصد را بررسی کن.");
   if (r.status === 503 && route === "admin/translate")
     throw Error("برای ترجمه، ابتدا Workers AI را در کلادفلر فعال کن.");
   if (r.status === 403 && route === "admin/user")
@@ -119,11 +123,13 @@ function useLoad(url: string): [any, () => void] {
 function useLive(url: string, every = 0, stamp: unknown = 0): [any, () => void] {
   const [first, again] = useLoad(url);
   const [next, setNext] = state<{ url: string; data: any } | null>(null);
-  const reload = React.useCallback(() => { setNext(null); again(); }, [again]);
+  const serial=useRef(0);
+  const manual=useRef<AbortController|null>(null);
   const poll = React.useCallback((signal: AbortSignal) => {
     if (!url || document.hidden) return;
+    const seq=++serial.current;
     void api(url, undefined, signal)
-      .then((data) => { if (!signal.aborted) setNext({ url, data }); })
+      .then((data) => { if (!signal.aborted && seq===serial.current) setNext({ url, data }); })
       .catch(() => {});
   }, [url]);
   effect(() => {
@@ -138,6 +144,11 @@ function useLive(url: string, every = 0, stamp: unknown = 0): [any, () => void] 
     poll(controller.signal);
     return () => controller.abort();
   }, [stamp]);
+  const reload=React.useCallback(()=>{
+    if(!first||first.failure){setNext(null);again();return;}
+    manual.current?.abort();manual.current=new AbortController();poll(manual.current.signal);
+  },[first,again,poll]);
+  effect(()=>()=>manual.current?.abort(),[url]);
   return [next?.url === url ? next.data : first, reload];
 }
 function Loading({ v, kind = "panel" }: any) {
@@ -223,8 +234,10 @@ function Cards({ list, grid = false }: any) {
 function History({ alerts = false }) {
   return alerts ? <AlertHistory/> : <Account/>;
 }
+const alertKey=()=> "okima:alerts:"+me.historyKey;
 function AlertHistory(){
   const [rows]=useLoad("alerts");
+  effect(()=>{if(Array.isArray(rows)&&rows.length&&me.historyKey)storeValue(alertKey(),String(Math.max(Number(stored(alertKey()))||0,...rows.map(x=>Number(x.added)||0))));},[rows]);
   usePageReady(!!rows);
   if(!rows||rows.failure)return <Loading v={rows}/>;
   return <>
@@ -256,7 +269,7 @@ function ViewingHistory(){
         <div className="vh-art"><Art hero src={x.banner||x.cover}/><span className={done?"vh-completed":""}><PlayerIcon name={done?"check":"play"}/></span></div>
         <div className="vh-info"><strong dir="auto">{x.title||x.name}</strong><small>{seasonLabel} {x.season} · {epLabel} {x.ep}{x.version?" · "+x.version:""}</small>
         <div className="vh-progress"><progress max={100} value={pct}/><small>{pct}%</small></div>
-        <div className="vh-meta"><span className={done?"vh-done":""}>{done?t("دوباره تماشا","Watch again","شاهد مجددًا"):t("ادامه از","Resume at","استئناف من")+" "+secondsLabel(x.pos)}</span>
+        <div className="vh-meta"><span className={done?"vh-done":""}>{!done&&!!x.watched?t("بازتماشا · ","Rewatch · ","إعادة المشاهدة · "):""}{done?t("دوباره تماشا","Watch again","شاهد مجددًا"):t("ادامه از","Resume at","استئناف من")+" "+secondsLabel(x.pos)}</span>
         {Number.isFinite(Number(x.stamp))&&Number(x.stamp)>0&&<time dateTime={new Date(Number(x.stamp)).toISOString()}>{new Date(Number(x.stamp)).toLocaleDateString(lang==="fa"?"fa-IR":lang==="ar"?"ar":"en-US",{month:"short",day:"numeric",year:"numeric"})}</time>}</div></div>
       </a>;
     })}
@@ -975,6 +988,18 @@ function decodeSubtitle(buffer: ArrayBuffer, encoding = "auto"): string {
   return new TextDecoder("windows-1256").decode(b);
 }
 function Watch({ s, m, list }: any) {
+  const prefKey="okima:player:"+(me.historyKey||"guest");
+  const [prefs]=state<Row>(()=>{try{const v=JSON.parse(stored(prefKey));return v&&typeof v==="object"?v:{};}catch{return {};}});
+  const subController=useRef<AbortController|null>(null);
+  const saveChain=useRef(Promise.resolve());
+  function prefer(k:string,v:string|boolean){
+    me.profile[k]=v;
+    prefs[k]=v;storeValue(prefKey,JSON.stringify(prefs));
+    if(!me.guest)saveChain.current=saveChain.current.then(async()=>{
+      const response=await clockedFetch("/api/account",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[k]:v}),keepalive:true,signal:AbortSignal.timeout(10000)});
+      if(!response.ok)throw Error("preferences");
+    }).catch(()=>toast(t("تنظیم فقط روی این دستگاه ذخیره شد.","Saved on this device only.","حُفظ على هذا الجهاز فقط.")));
+  }
   const shakaRef = useRef<any>(null),
     [embedded, setEmbedded] = state<any[]>([]),
     [embeddedId, setEmbeddedId] = state(-1),
@@ -988,13 +1013,16 @@ function Watch({ s, m, list }: any) {
     [duration, setDuration] = state(0),
     [playing, setPlaying] = state(false),
     [cues, setCues] = state<{ start: number; end: number; text: string }[]>([]),
-    [offset, setOffset] = state(0),
-    [font, setFont] = state(22),
-    [color, setColor] = state("#ffffff"),
-    [position, setPosition] = state(12),
+    [offset, setOffset] = state(()=>Number(stored(prefKey+":offset:"+m.id))||0),
+    [font, setFont] = state<number>(prefs.font||22),
+    [color, setColor] = state<string>(prefs.color||"#ffffff"),
+    [position, setPosition] = state<number>(prefs.position||12),
     [subName, setSubName] = state(""),
     [rate, setRate] = state(1),
     [muted, setMuted] = state(false);
+  effect(()=>{Object.assign(prefs,{font,color,position});storeValue(prefKey,JSON.stringify(prefs));},[font,color,position]);
+  effect(()=>()=>subController.current?.abort(),[]);
+  effect(()=>storeValue(prefKey+":offset:"+m.id,String(offset)),[offset,m.id]);
   const stage = useRef<HTMLDivElement>(null),
     tap = useRef({ at: 0, side: 0 });
   const jump = (n: number) => {
@@ -1017,7 +1045,8 @@ function Watch({ s, m, list }: any) {
   };
   const [subEncoding, setSubEncoding] = state("auto"),
     subFile = useRef<File | null>(null);
-  async function loadSub(file: File, encoding = subEncoding) {
+  async function loadSub(file: File, encoding = subEncoding, signal?:AbortSignal) {
+    if(!signal)subController.current?.abort();
     if (file.size > 5 * 1024 * 1024) {
       message(
         t(
@@ -1031,6 +1060,7 @@ function Watch({ s, m, list }: any) {
     const raw = decodeSubtitle(await file.arrayBuffer(), encoding)
       .replace(/^\uFEFF/, "")
       .replace(/\r/g, "");
+    if(signal?.aborted)return;
     const sec = (v: string) =>
       v
         .trim()
@@ -1135,6 +1165,16 @@ function Watch({ s, m, list }: any) {
         else if(stamp===lastStamp)lastQueued=-1;
       });
     };
+    let ticket="",renewAt=0,renewing=false;
+    async function renew(){
+      if(!live||!ticket||renewing||document.hidden||serverNow()<renewAt)return;
+      renewing=true;
+      try{await api("ticket",{id:m.id,renew:ticket},controller.signal);renewAt=serverNow()+7200000;}
+      catch{if(live&&navigator.onLine&&serverNow()>renewAt+7100000){resumeAt.current=v.currentTime;ticket="";retry(n=>n+1);}}
+      finally{renewing=false;}
+    }
+    const renewal=window.setInterval(renew,60000);
+    document.addEventListener("visibilitychange",renew);
     const persistOnHide=()=>{if(document.hidden&&attempted)persist(true);};
     const persistOnExit=()=>{if(attempted)persist(true);};
     const persistOnOnline=()=>{void flushPositions(account);if(attempted)persist(true);};
@@ -1151,14 +1191,14 @@ function Watch({ s, m, list }: any) {
       else if (saved>0 && saved<v.duration && saved/savedDuration<0.96) v.currentTime=saved;
       lastSaved=v.currentTime;
       lastQueued=v.currentTime;
-      v.playbackRate = +me.profile.speed || 1;
+      v.playbackRate = [0.5,0.75,1,1.25,1.5,1.75,2].includes(+me.profile.speed)?+me.profile.speed:1;
       setRate(v.playbackRate);
     };
     v.ontimeupdate = () => {
       seek(v.currentTime);
       if(!v.paused){
         attempted=true;
-        if(serverNow()-last>30000){last=serverNow();persist(true);}
+        if(serverNow()-last>10000){last=serverNow();persist(true);}
       }
     };
     const markPlaying=()=>{attempted=true;};
@@ -1177,6 +1217,7 @@ function Watch({ s, m, list }: any) {
       if(!live)return;
       const { url } = await api("ticket", { id: m.id }, controller.signal);
       if (!live) return;
+      ticket=url.split("/")[3];renewAt=serverNow()+7200000;
       if (/\.mkv$/i.test(m.name)) {
         try {
           const lib = await loadShaka();
@@ -1193,7 +1234,7 @@ function Watch({ s, m, list }: any) {
           fail(false);
           const variants = sh.getVariantTracks();
           const audioVariants = variants.filter((x: any, i: number) => variants.findIndex((y: any) => (y.audioId ?? y.language) === (x.audioId ?? x.language)) === i);
-          const adapter = { levels: [], currentLevel: -1,
+          const adapter = { audioLanguages:audioVariants.map((x:any)=>x.language),levels: [], currentLevel: -1,
             get audioTrack() { return audioVariants.findIndex((x: any) => sh.getVariantTracks().some((y: any) => y.active && (y.audioId ?? y.language) === (x.audioId ?? x.language))); },
             set audioTrack(i: number) { if (audioVariants[i]) sh.selectVariantTrack(audioVariants[i], true); }
           };
@@ -1202,7 +1243,10 @@ function Watch({ s, m, list }: any) {
           const preferred = audioVariants.findIndex((x: any) => x.language === me.profile.audio);
           if (preferred >= 0) adapter.audioTrack = preferred;
           setAudio(adapter.audioTrack);
-          setEmbedded(sh.getTextTracks());
+          const textTracks=sh.getTextTracks();
+          setEmbedded(textTracks);
+          const preferredText=textTracks.find((x:any)=>me.profile.sub==="embedded:"+x.language);
+          if(preferredText){sh.selectTextTrack(preferredText);sh.setTextTrackVisibility(true);setEmbeddedId(preferredText.id);}
           sh.addEventListener("error", (e: any) => { if (live && e.detail?.severity === 2) fail(true); });
           return;
         } catch (e) {
@@ -1265,6 +1309,8 @@ function Watch({ s, m, list }: any) {
     return () => {
       live = false;
       controller.abort();
+      window.clearInterval(renewal);
+      document.removeEventListener("visibilitychange",renew);
       window.removeEventListener("pagehide", persistOnExit);
       document.removeEventListener("visibilitychange",persistOnHide);
       window.removeEventListener("online",persistOnOnline);
@@ -1411,7 +1457,11 @@ function Watch({ s, m, list }: any) {
       setNativeTracks(
         a.map((x, i) => x.label || x.language || audioLabel + " " + (i + 1)),
       );
-      if (!engine) setAudio(a.findIndex((x) => x.enabled));
+      if (!engine){
+        const index=a.findIndex(x=>x.language && x.language===me.profile.audio);
+        if(index>=0&&!a[index].enabled)a.forEach((track,i)=>track.enabled=i===index);
+        setAudio(a.findIndex((x) => x.enabled));
+      }
     };
     v.addEventListener("loadedmetadata", read);
     v.audioTracks?.addEventListener("addtrack", read);
@@ -1421,16 +1471,22 @@ function Watch({ s, m, list }: any) {
       v.audioTracks?.removeEventListener("addtrack", read);
     };
   }, [engine]);
-  const serverSub = async (sub: Row, i: number) => {
+  const serverSub = async (sub: Row, i: number, manual=true) => {
+    subController.current?.abort();
+    const c=new AbortController();subController.current=c;
+    const timer=window.setTimeout(()=>c.abort(),15000);
     busy(true);
     try {
-      const { url } = await api("ticket", { id: sub.id });
-      const r = await fetch(url);
+      const { url } = await api("ticket", { id: sub.id },c.signal);
+      const r = await fetch(url,{signal:c.signal});
       if (!r.ok) throw Error();
       const f = new File([await r.blob()], subLabel + " " + (i + 1) + ".vtt");
+      if(c.signal.aborted)return;
       setSubEncoding("auto");
-      await loadSub(f, "auto");
+      await loadSub(f, "auto",c.signal);
+      if(manual&&!c.signal.aborted)prefer("sub",String(sub.version||sub.name));
     } catch {
+      if(subController.current!==c)return;
       message(
         t(
           "دریافت زیرنویس ناموفق بود.",
@@ -1439,14 +1495,15 @@ function Watch({ s, m, list }: any) {
         ),
       );
     } finally {
-      busy(false);
+      window.clearTimeout(timer);
+      if(subController.current===c)busy(false);
     }
   };
   effect(() => {
     const i = subs.findIndex(
-      (x: Row) => me.profile.sub && x.name.includes(me.profile.sub),
+      (x: Row) => me.profile.sub && (x.version===me.profile.sub||x.name.includes(me.profile.sub)),
     );
-    if (i >= 0) serverSub(subs[i], i);
+    if (i >= 0) serverSub(subs[i], i,false);
   }, []);
   const updateMenu = (key: string) => {
     setMenu(menu === key ? "" : key);
@@ -1540,7 +1597,7 @@ function Watch({ s, m, list }: any) {
                   aria-pressed={rate === x}
                   onClick={() => {
                     ref.current!.playbackRate = x;
-                    setRate(x);
+                    setRate(x);prefer("speed",String(x));
                     updateMenu(menu);
                   }}
                 >
@@ -1558,7 +1615,7 @@ function Watch({ s, m, list }: any) {
                     aria-pressed={level === i}
                     onClick={() => {
                       engine.currentLevel = i;
-                      setLevel(i);
+                      setLevel(i);prefer("quality",i<0?"":String(engine.levels[i].height));
                       updateMenu(menu);
                     }}
                   >
@@ -1575,8 +1632,11 @@ function Watch({ s, m, list }: any) {
                       if (x === m) {
                         e.preventDefault();
                         updateMenu(menu);
-                      } else
+                      } else {
+                        const q=String(x.version).match(/(\d{3,4})p/i);
+                        if(q)prefer("quality",q[1]);
                         storeValue("continue:" + x.id,String(ref.current!.currentTime),true);
+                      }
                     }}
                   >
                     <bdi>{versionLabel(x, i, ep.length)}</bdi>
@@ -1598,6 +1658,7 @@ function Watch({ s, m, list }: any) {
                       for (let j = 0; j < a.length; j++) a[j].enabled = i === j;
                     }
                     setAudio(i);
+                    prefer("audio",(engine as any)?.audioTracks?.[i]?.lang || (engine as any)?.audioLanguages?.[i] || (ref.current as any)?.audioTracks?.[i]?.language || name);
                     updateMenu(menu);
                   }}
                 >
@@ -1619,9 +1680,10 @@ function Watch({ s, m, list }: any) {
                 <button key={track.id} aria-pressed={embeddedId === track.id} onClick={() => {
                   const player = shakaRef.current;
                   if (!player) return;
+                  subController.current?.abort();if(embeddedId===track.id)prefer("sub","");
                   setCues([]); setSubName(""); subFile.current = null;
                   if (embeddedId === track.id) { player.setTextTrackVisibility(false); setEmbeddedId(-1); }
-                  else { player.selectTextTrack(track); player.setTextTrackVisibility(true); setEmbeddedId(track.id); }
+                  else { prefer("sub","embedded:"+track.language);player.selectTextTrack(track); player.setTextTrackVisibility(true); setEmbeddedId(track.id); }
                 }}>{track.label || track.language || subLabel} · MKV</button>
               ))}
               {subs.map((x: Row, i: number) => (
@@ -1659,7 +1721,7 @@ function Watch({ s, m, list }: any) {
               {subName && (
                 <div className="setting">
                   <bdi>{subName}</bdi>
-                  <button onClick={() => enable(!subActive)}>
+                  <button onClick={() => {enable(!subActive);prefer("sub",subActive?"":String(subs.find((_:Row,i:number)=>subName.endsWith(" "+(i+1)+".vtt"))?.version||""));}}>
                     {subActive
                       ? t("خاموش کردن", "Disable", "إيقاف")
                       : t("فعال کردن", "Enable", "تشغيل")}
@@ -2025,7 +2087,7 @@ const secondsLabel = (n: number) =>
     : "00:00";
 const sameEpisode = (a: Row, b?: Row) =>
   a.ep === b?.ep && a.season === b?.season;
-const downloadOK = (x: Row) => /\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name || "");
+const downloadOK = (x: Row) => me.downloadEnabled!==false && /\.(mp4|m4v|mov|webm|mkv)$/i.test(x.name || "");
 const versionLabel = (x: Row, i: number, count: number) =>
   ((x.version || "") + " " + x.name).match(
     /(?:4320|2160|1440|1080|720|576|540|480|360|240|180)p/i,
@@ -2266,7 +2328,7 @@ const EpisodeList = React.memo(function EpisodeList({
           {t("قسمت‌ها", "Episodes", "الحلقات")}
         </button>
         <span dir={direction}>
-          {seasonLabel} {season} · {group?.size} {epLabel}
+          {seasonLabel} {countLabel(season)} · {countLabel(group?.size||0)} {epLabel}
         </span>
       </div>
       <div className="ep-content" dir="ltr">
@@ -2283,10 +2345,10 @@ const EpisodeList = React.memo(function EpisodeList({
               }}
             >
               <strong>
-                {seasonLabel} {n}
+                {seasonLabel} {countLabel(n)}
               </strong>
               <small>
-                {map.size} {epLabel}
+                {countLabel(map.size)} {epLabel}
               </small>
             </button>
           ))}
@@ -2317,7 +2379,7 @@ const EpisodeList = React.memo(function EpisodeList({
               const label =
                 s.movie && group?.size === 1
                   ? t("فیلم", "Movie", "فيلم")
-                  : epLabel + " " + x.ep;
+                  : epLabel + " " + countLabel(x.ep);
               return (
                 <div key={x.id} className={"ep-row" + (active ? " now" : "")}>
                   <a
@@ -2442,10 +2504,7 @@ function Show({
       a.toLowerCase() !== title(s).toLowerCase() &&
       a.length <= 100,
   );
-  const statusKey =
-    ({ Ended: "FINISHED", Running: "RELEASING", "On Hiatus": "HIATUS" } as Row)[
-      s.status
-    ] || s.status;
+  const statusKey = canonicalStatus(s.status);
   const status = statuses[statusKey as keyof typeof statuses] || s.status;
   const {count,total}=React.useMemo(()=>({
     count:new Set(list.map((x:Row)=>x.season)).size,
@@ -2979,15 +3038,18 @@ function AccountSettings() {
         onSubmit={async (e) => {
           e.preventDefault();
           await api("account", {
-            ...Object.fromEntries(new FormData(e.currentTarget)),
+            name:String(new FormData(e.currentTarget).get("name")||""),
+            auto:new FormData(e.currentTarget).has("auto"),
           });
           reloadPage();
         }}
       >
         <label>
           {t("نام نمایشی", "Name", "الاسم")}
-          <input name="name" type="text" defaultValue={me.profile.name || ""} />
+          <input name="name" type="text" maxLength={90} defaultValue={me.profile.name || ""} />
         </label>
+        <small>{t("حداکثر ۹۰ نویسه","Up to 90 characters","حتى ٩٠ حرفًا")}</small>
+        <label><input type="checkbox" name="auto" defaultChecked={me.profile.auto!==false}/>{t("پخش خودکار قسمت بعد","Play next episode","تشغيل الحلقة التالية")}</label>
         <button className="primary">{t("ذخیره", "Save", "حفظ")}</button>
       </form>
       <h2>{t("نشست‌های فعال", "Active sessions", "الجلسات النشطة")}</h2>
@@ -3046,7 +3108,7 @@ function AccountSettings() {
 function Users() {
   const [query, setQuery] = state("");
   const [filter, setFilter] = state("all");
-  const [users, refresh] = useLoad("admin/users?" + params);
+  const [users, refresh] = useLive("admin/users?" + params);
   usePageReady(!!users);
   if (!users || users.failure) return <Loading v={users} />;
   const offset = Number(params.get("offset") || 0);
@@ -3152,7 +3214,7 @@ function Editor() {
     [preview, show] = state(false);
   usePageReady(!!s);
   if (!s || s.failure) return <Loading v={s} />;
-  const v = { ...s, ...ed },
+  const v = { ...s,status:canonicalStatus(s.status), ...ed },
     update = (k: string, value: any) => set((old) => ({ ...old, [k]: value }));
   const fields = {
     title: "عنوان",
@@ -3328,7 +3390,7 @@ function Editor() {
                 delete data[k];
                 continue;
               }
-              const n = Number(data[k]);
+              const n = Number(String(data[k]).replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)%16)).replace("٫","."));
               if (
                 !Number.isFinite(n) ||
                 n < 0 ||
@@ -3406,9 +3468,9 @@ function Editor() {
                 );
                 data.season = +data.season;
                 data.ep = +data.ep;
-                if (data.ep < 1 || data.season < 0)
+                if (data.ep < 0 || data.season < 0)
                   return toast(
-                    "شمارهٔ قسمت باید حداقل ۱ و شمارهٔ فصل باید حداقل صفر باشد.",
+                    "شمارهٔ فصل و قسمت نمی‌تواند منفی باشد.",
                   );
                 if (+data.start > +data.stop)
                   return toast(
@@ -3435,9 +3497,7 @@ function Editor() {
                       "حجم اطلاعات قسمت زیاد است. متن را کوتاه‌تر کن.",
                     );
                 }
-                await api("admin/media", { ...data, id: x.id });
-                if (x.kind === "video")
-                  await api("admin/marks", { ...data, id });
+                await api("admin/media", { ...data, id: x.id, saveMarks:x.kind==="video" });
                 toast("ذخیره شد");
               }}
             >
@@ -3458,7 +3518,7 @@ function Editor() {
                   {label}
                   <input
                     name={k}
-                    min={k === "ep" ? 1 : 0}
+                    min={0} step={k==="ep"?"any":1}
                     required={k === "ep" || k === "season"}
                     defaultValue={x[k] ?? marks[k]}
                     type={["version", "descr"].includes(k) ? "text" : "number"}
@@ -3475,11 +3535,11 @@ function Editor() {
   );
 }
 function AdminNavigation() {
-  const tab = params.get("tab") || "dashboard";
+  const tab = me.role!=="owner" && ["telegram","drive"].includes(params.get("tab")||"") ? "dashboard" : params.get("tab") || "dashboard";
   const links = [
     ["/admin", "داشبورد", "home"],
     ["/admin?tab=content", "انیمه‌ها", "list"],
-    ["/admin?tab=drive", "گوگل درایو", "history"],
+    ...(me.role==="owner"?[["/admin?tab=drive", "گوگل درایو", "history"]]:[]),
     ["/admin?tab=reports", "گزارش‌ها", "list"],
   ];
   if (me.role === "owner") {
@@ -3558,7 +3618,7 @@ function AccessSwitch() {
 function Admin() {
   const [deleting, setDeleting] = state("");
   const [removed, setRemoved] = state<string[]>([]);
-  const tab = params.get("tab") || "dashboard";
+  const tab = me.role!=="owner" && ["telegram","drive"].includes(params.get("tab")||"") ? "dashboard" : params.get("tab") || "dashboard";
   // The server updates Drive by itself every 3 minutes; the panel follows it.
   const [stats, refresh] = useLive(id || tab === "telegram" ? "" : "admin/stats", 20000),
     [selected, pick] = state<string[]>([]);
@@ -3993,7 +4053,7 @@ function Header({ catalog }: { catalog?: CatalogSearch }) {
       <HeaderSearch catalog={catalog} />
       <a
         href="/alerts"
-        className={"bell-link" + (alerts?.length ? " dot" : "")}
+        className={"bell-link" + (Array.isArray(alerts)&&alerts.some((x:Row)=>x.added>Number(stored(alertKey())||0)) ? " dot" : "")}
         aria-label={news}
         title={news}
       >
@@ -4009,6 +4069,10 @@ function Header({ catalog }: { catalog?: CatalogSearch }) {
       </a>
     </header>
   );
+}
+function loginUrl(){
+  const u=new URL(location.href);u.searchParams.delete("loginError");
+  return "/api/login?next="+encodeURIComponent(u.pathname+u.search);
 }
 function Welcome({ pending = false }) {
   usePageReady(true);
@@ -4045,7 +4109,7 @@ function Welcome({ pending = false }) {
                 "سجّل الدخول أو أنشئ حسابًا باستخدام Google.",
               )}
             </p>
-            <a className="primary" href="/api/login">
+            <a className="primary" href={loginUrl()}>
               <strong dir="ltr">G</strong>
               {t(
                 "ادامه با گوگل",
@@ -4082,7 +4146,7 @@ function SignInPrompt() {
             {t("ورود با تلگرام", "Sign in with Telegram", "الدخول عبر تلغرام")}
           </a>
         ) : (
-          <a className="primary" href="/api/login">
+          <a className="primary" href={loginUrl()}>
             <strong dir="ltr">G</strong>
             {t("ادامه با گوگل", "Continue with Google", "المتابعة باستخدام Google")}
           </a>
@@ -4126,6 +4190,7 @@ const telegramError=(code:string)=>({
 } as Record<string,string>)[code]||error;
 async function telegramApi(route:string,body?:any,signal?:AbortSignal,timeout=10000){
   const r=await requestJSON("/api/"+route,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}, {signal,timeout,retries:0});
+  if(r.data?.error==="admin_session")window.dispatchEvent(new Event("admin-expired"));
   if(!r.ok)throw Error(r.data?.error||"network");
   return r.data;
 }
@@ -4319,7 +4384,7 @@ function TelegramAccountPanel(){
   </section>;
 }
 function TelegramAdmin(){
-  const [status,refresh]=useLoad("admin/telegram");
+  const [status,refresh]=useLive("admin/telegram");
   usePageReady(!!status);
   const [busy,setBusy]=state(false);
   const [note,setNote]=state("");
@@ -4383,9 +4448,14 @@ function FeedbackPanel(){
 }
 function SiteFooter(){
   return <footer className="ok-site-footer">
-    <div className="ok-footer-brand"><span className="ok-footer-mark" aria-hidden="true"/> <strong dir="ltr">OKITA</strong></div>
-    <div><span dir="ltr">© {new Date().getFullYear()} OKITA. All rights reserved.</span><small>{t("تمام حقوق طراحی و توسعه و محتوای اختصاصی این وب‌سایت محفوظ است.","All rights to the website design, development and original content are reserved.","جميع حقوق تصميم وتطوير الموقع ومحتواه الأصلي محفوظة.")}</small></div>
+    <div className="ok-footer-brand"><span className="ok-footer-mark" aria-hidden="true"/> <strong dir="ltr">OKIMA</strong></div>
+    <div><span dir="ltr">© {new Date().getFullYear()} OKIMA. All rights reserved.</span><small>{t("تمام حقوق طراحی و توسعه و محتوای اختصاصی این وب‌سایت محفوظ است.","All rights to the website design, development and original content are reserved.","جميع حقوق تصميم وتطوير الموقع ومحتواه الأصلي محفوظة.")}</small></div>
   </footer>;
+}
+function LoginNotice(){
+  const reason=params.get("loginError");
+  if(!reason)return null;
+  return <p role="alert" className="login-notice">{reason==="blocked"?t("حساب مسدود است. با مدیر تماس بگیر.","Account blocked. Contact support.","الحساب محظور."):reason==="cancelled"?t("ورود لغو شد.","Sign-in cancelled.","تم إلغاء تسجيل الدخول."):t("ورود گوگل انجام نشد. دوباره تلاش کن.","Google sign-in failed. Try again.","تعذر تسجيل الدخول.")}</p>;
 }
 function App() {
   const [user] = useLoad("me");
@@ -4408,6 +4478,10 @@ function App() {
   if (user.guest && !skipMini && miniContext() && !miniSignedOut())
     return <MiniGate resume onGuest={() => setSkipMini(true)} />;
   me = user.guest ? { ...user, profile: {} } : user;
+  try{
+    const local=JSON.parse(stored("okima:player:"+(me.historyKey||"guest"))||"{}");
+    for(const k of ["speed","audio","quality","sub"])if(me.profile[k]==null&&typeof local?.[k]==="string")me.profile[k]=local[k];
+  }catch{}
   const needsAccount =
     me.guest &&
     (["account", "history", "alerts"].includes(page) ||
@@ -4431,6 +4505,12 @@ function App() {
 }
 function AdminPage() {
   const [session] = useLoad("admin/session");
+  const [expired,expire]=state(false);
+  effect(()=>{
+    const show=()=>expire(true);
+    window.addEventListener("admin-expired",show);
+    return()=>window.removeEventListener("admin-expired",show);
+  },[]);
   usePageReady(!!session && (!!session.failure || !session.admin));
   const [message, set] = state(""),
     [busy, pending] = state(false);
@@ -4515,6 +4595,7 @@ function AdminPage() {
   me = session;
   return (
     <>
+      {expired&&<aside role="alert" className="expired-admin">نشست مدیریت پایان یافت. <a href={location.href} target="_blank" rel="noopener">ورود دوباره در تب جدید</a> <button onClick={async()=>{if((await api("admin/session")).admin)expire(false);else toast("ابتدا وارد شو.");}}>پس از ورود، ادامه و تلاش مجدد</button></aside>}
       <header className="office">
         <a href="/admin">
           <Brand />
@@ -4552,6 +4633,6 @@ if (miniContext() && page!=="admin") {
 setPageLoaderLanguage(lang);
 installPageLoader();
 createRoot(document.querySelector("#root")!).render(
-  <>{page === "admin" ? <AdminPage /> : page === "telegram" ? <MiniGate /> : <App />}<SiteFooter/></>,
+  <><LoginNotice/>{page === "admin" ? <AdminPage /> : page === "telegram" ? <MiniGate /> : <App />}<SiteFooter/></>,
 );
 if ("serviceWorker" in navigator && !miniContext()) navigator.serviceWorker.register("/sw.js");
