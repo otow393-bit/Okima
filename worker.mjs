@@ -129,6 +129,28 @@ async function searchShows(db, query) {
     .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name))
     .map((r) => r.id);
 }
+// m2m100 translates sentences: long paragraphs come back cut off, so send a
+// few sentences at a time and keep the paragraph breaks.
+async function translate(ai, text) {
+  const paragraphs = text.slice(0, 3500).split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  const done = await Promise.all(paragraphs.map(async (paragraph) => {
+    const chunks = [];
+    for (const sentence of paragraph.split(/(?<=[.!?…])\s+/)) {
+      if (chunks.length && chunks.at(-1).length + sentence.length < 250)
+        chunks[chunks.length - 1] += " " + sentence;
+      else chunks.push(sentence);
+    }
+    const parts = await Promise.all(chunks.map(async (chunk) => {
+      // Text that is already Persian must not be translated "from English".
+      if (!/[a-z]/i.test(chunk)) return chunk;
+      const x = await ai.run("@cf/meta/m2m100-1.2b", { text: chunk, source_lang: "en", target_lang: "fa" });
+      if (!x?.translated_text) throw Error("Empty translation");
+      return x.translated_text;
+    }));
+    return parts.join(" ");
+  }));
+  return done.join("\n\n");
+}
 async function route(req, env) {
   const url = new URL(req.url),
     p = url.pathname;
@@ -930,12 +952,12 @@ async function route(req, env) {
     }
     if (p === "/api/admin/translate" && !env.AI) return json({}, 503);
     if (p === "/api/admin/translate" && env.AI) {
-      const x = await env.AI.run("@cf/meta/m2m100-1.2b", {
-        text: String(b.text).slice(0, 3000),
-        source_lang: "en",
-        target_lang: "fa",
-      });
-      return json({ text: x.translated_text });
+      try {
+        return json({ text: await translate(env.AI, String(b.text || "")) });
+      } catch (e) {
+        console.warn("Translation:", String(e?.message || e));
+        return json({ error: "Translation failed" }, 502);
+      }
     }
   }
   return json({}, 404);
