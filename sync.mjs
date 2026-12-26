@@ -30,6 +30,8 @@ export function identify(name) {
         "",
       )
       .replace(/\s+-\s+\d+.*$/, "")
+      .replace(/\b\d{1,2}(?:st|nd|rd|th)\s+season\b.*/i, "")
+      .replace(/[\s-]*(?:فصل|قسمت)\s*[\d۰-۹]+.*$/, "")
       .trim() || name
   );
 }
@@ -74,40 +76,163 @@ export async function mergeDuplicates(db) {
   return merged;
 }
 
-// Fast path: newly uploaded files in a known anime folder are attached right
-// away instead of waiting for the full scan to reach that folder.
-export async function addNewFiles(env, db) {
-  const p = new URLSearchParams({
-    q: "createdTime > '" + new Date(now() - 6 * 3600000).toISOString() + "' and trashed=false and mimeType != 'application/vnd.google-apps.folder'",
-    fields: "files(id,name,size,md5Checksum,parents)",
-    orderBy: "createdTime desc",
-    pageSize: "100",
-    supportsAllDrives: "true",
-    includeItemsFromAllDrives: "true",
-  });
-  const r = await drive(env, "?" + p);
-  if (!r.ok) throw Error("Drive " + r.status);
-  const files = ((await r.json()).files || []).filter((f) => f.parents?.[0]).slice(0, 100);
-  if (!files.length) return 0;
-  const marks = (a) => a.map(() => "?").join(",");
-  const known = new Set((await db.all(`SELECT drive FROM media WHERE drive IN (${marks(files)})`, ...files.map((f) => f.id))).map((x) => x.drive));
-  const parents = [...new Set(files.map((f) => f.parents[0]))].slice(0, 90);
-  const dirs = new Map((await db.all(`SELECT * FROM dirs WHERE id IN (${marks(parents)})`, ...parents)).map((x) => [x.id, x]));
-  const roots = String(env.FOLDER_ID || "").split(",").map((x) => x.trim());
-  const ops = [];
-  for (const f of files) {
-    const [parent, root, show, path] = Object.values(dirs.get(f.parents[0]) || {});
-    if (known.has(f.id) || !show || !roots.includes(root)) continue;
-    const info = parse(f.name, path);
-    if (info.kind !== "video" && info.kind !== "sub") continue;
-    ops.push(db.stmt(
-      "INSERT OR IGNORE INTO media(id,drive,root,show,parent,name,season,ep,version,kind,size,hash,seen,added) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shows WHERE id=?)",
-      uuid(), f.id, root, show, parent, f.name, info.season, info.ep, info.version, info.kind,
-      +f.size || 0, f.md5Checksum || null, now(), now(), show,
-    ));
+// Finds or creates the show for a folder or video directly inside a root
+// folder. A published show with the same name wins over a draft.
+async function registerEntry(env, db, f, folder) {
+  const old = await db.one(
+    "SELECT (SELECT id FROM shows WHERE source=?) id,(SELECT name FROM shows WHERE source=?) name,(SELECT meta FROM shows WHERE source=?) meta,EXISTS(SELECT 1 FROM removed_sources WHERE source=?) removed",
+    f.id, f.id, f.id, f.id,
+  );
+  if (old.removed) return null;
+  const name = identify(f.name);
+  let show, meta;
+  // Already linked to a show (merged folder or file), or same anime by name.
+  let linked = old.id ? null : await db.one(
+    "SELECT id,meta FROM shows WHERE id=COALESCE((SELECT show FROM dirs WHERE id=?),(SELECT show FROM media WHERE drive=?))",
+    f.id, f.id,
+  );
+  if (!old.id && !linked) {
+    const key = showKey(f.name);
+    linked = (await db.all("SELECT id,name,meta FROM shows ORDER BY hidden"))
+      // An unnumbered loose file next to a series is a separate movie.
+      .find((x) => showKey(x.name) === key && (folder || /\d/.test(f.name.replace(/\.\w+$/, "")) || JSON.parse(x.meta || "{}").movie));
   }
-  if (ops.length) await db.batch(ops.slice(0, 30));
-  return ops.length;
+  if (linked) {
+    show = linked.id;
+    meta = JSON.parse(linked.meta || "{}");
+  } else if (old.id) {
+    show = old.id;
+    meta = JSON.parse(old.meta || "{}");
+    if (old.name !== name)
+      await db.run("UPDATE shows SET name=? WHERE id=?", name, show);
+  } else {
+    const seed = Object.hasOwn(catalog, name) ? catalog[name] : {};
+    const prior = await db.one("SELECT payload FROM titles WHERE drive_id=?", f.id);
+    meta = { title: name, movie: !folder, ...seed, ...JSON.parse(prior?.payload || "{}") };
+    // The exclusion is checked again inside the write, so deletion while
+    // this page is in flight cannot recreate the show.
+    const row = await db.one(
+      "INSERT INTO shows(id,source,name,meta,updated,hidden) SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM removed_sources WHERE source=?) ON CONFLICT(source) DO UPDATE SET name=excluded.name RETURNING id,meta",
+      uuid(), f.id, name, JSON.stringify(meta), now(),
+      env.AUTO_PUBLISH === "on" ? +!!meta.hidden : 1, f.id,
+    );
+    if (!row) return null;
+    show = row.id;
+    meta = JSON.parse(row.meta || "{}");
+  }
+  const needsMeta = env.AUTO_IMPORT !== "off" && !meta.manual && (!meta.automatic || (env.GEMINI_API_KEY && !meta.metadataLocalized));
+  return { show, name, needsMeta };
+}
+
+const FOLDER = "application/vnd.google-apps.folder";
+// Fast path: recently uploaded files and folders are attached right away
+// instead of waiting for the full scan to reach them. Returns new video count.
+export async function addNewFiles(env, db) {
+  const since = new Date(now() - 6 * 3600000).toISOString();
+  const found = [];
+  let token;
+  for (let n = 0; n < 3; n++) {
+    const p = new URLSearchParams({
+      q: "createdTime > '" + since + "' and trashed=false",
+      fields: "nextPageToken,files(id,name,mimeType,size,md5Checksum,parents)",
+      orderBy: "createdTime desc",
+      pageSize: "1000",
+      supportsAllDrives: "true",
+      includeItemsFromAllDrives: "true",
+    });
+    if (token) p.set("pageToken", token);
+    const r = await drive(env, "?" + p);
+    if (!r.ok) throw Error("Drive " + r.status);
+    const page = await r.json();
+    found.push(...(page.files || []).filter((f) => f.id && f.parents?.[0]));
+    if (!(token = page.nextPageToken)) break;
+  }
+  if (!found.length) return 0;
+  await ensureRemovalTable(db);
+  const roots = String(env.FOLDER_ID || "").split(",").map((x) => x.trim());
+  const ids = JSON.stringify([...new Set(found.flatMap((f) => [f.id, f.parents[0]]))]);
+  const dirs = new Map((await db.all("SELECT id,root,show,dir FROM dirs WHERE id IN (SELECT value FROM json_each(?))", ids)).map((x) => [x.id, x]));
+  const known = new Set((await db.all("SELECT drive FROM media WHERE drive IN (SELECT value FROM json_each(?))", ids)).map((x) => x.drive));
+
+  // New folders: season folders of a known anime, and new anime under a root.
+  const newDirs = [], metaJobs = [];
+  let folders = found.filter((f) => f.mimeType === FOLDER && !dirs.has(f.id));
+  let registered = 0;
+  for (let progress = true; progress; ) {
+    progress = false;
+    for (const f of folders) {
+      if (dirs.has(f.id)) continue;
+      const parent = dirs.get(f.parents[0]);
+      let row;
+      if (parent) row = { id: f.id, root: parent.root, show: parent.show, dir: parent.dir + "/" + f.name };
+      else if (roots.includes(f.parents[0]) && registered < 3) {
+        registered++;
+        const entry = await registerEntry(env, db, f, true);
+        if (entry) {
+          row = { id: f.id, root: f.parents[0], show: entry.show, dir: "/" + f.name };
+          if (entry.needsMeta) metaJobs.push(entry);
+        }
+      }
+      if (!row) continue;
+      dirs.set(f.id, row);
+      newDirs.push([row.id, row.root, row.show, row.dir]);
+      progress = true;
+    }
+  }
+
+  const media = [];
+  for (const f of found) {
+    if (f.mimeType === FOLDER || known.has(f.id)) continue;
+    const parent = f.parents[0];
+    let dir = dirs.get(parent);
+    if (!dir && roots.includes(parent) && registered < 3 && parse(f.name).kind === "video") {
+      registered++;
+      const entry = await registerEntry(env, db, f, false);
+      if (entry) {
+        dir = { root: parent, show: entry.show, dir: "" };
+        if (entry.needsMeta) metaJobs.push(entry);
+      }
+    }
+    if (!dir?.show || !roots.includes(dir.root)) continue;
+    const info = parse(f.name, dir.dir);
+    if (!["video", "sub", "part"].includes(info.kind)) continue;
+    media.push([uuid(), f.id, dir.show, f.name, info.season, info.ep, info.version, info.kind,
+      +f.size || 0, f.md5Checksum || null, dir.root, parent]);
+  }
+  if (newDirs.length)
+    await db.run(
+      `INSERT OR IGNORE INTO dirs(id,root,show,dir) SELECT ${[0, 1, 2, 3].map(field).join(",")} FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM shows WHERE id=${field(2)})`,
+      JSON.stringify(newDirs),
+    );
+  if (media.length)
+    await db.run(
+      `INSERT OR IGNORE INTO media(id,drive,show,name,season,ep,version,kind,size,hash,root,parent,seen,added) SELECT ${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(field).join(",")},?,? FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM shows WHERE id=${field(2)})`,
+      now(), now(), JSON.stringify(media),
+    );
+  for (const m of metaJobs) await enqueue(db, "meta:" + m.show, { show: m.show, name: m.name });
+  return media.filter((x) => x[7] === "video").length;
+}
+
+export async function autoStatus(db) {
+  try {
+    return JSON.parse((await db.one("SELECT value FROM app_settings WHERE k='auto_sync'"))?.value || "null");
+  } catch {
+    return null;
+  }
+}
+// The unattended 3-minute update. "at" is the last successful check.
+export async function autoSync(env, db) {
+  let added = 0, error = "";
+  const failed = (e) => { error = String(e?.message || e).slice(0, 120); };
+  try { await start(env, db); } catch (e) { failed(e); }
+  try { added = await addNewFiles(env, db); } catch (e) { failed(e); }
+  const prior = error ? await autoStatus(db) : null;
+  await db.run("CREATE TABLE IF NOT EXISTS app_settings(k TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  await db.run(
+    "INSERT OR REPLACE INTO app_settings VALUES('auto_sync',?)",
+    JSON.stringify({ at: error ? prior?.at || 0 : now(), added, error }),
+  );
+  return added;
 }
 const ORDINALS = ["", "اول", "دوم", "سوم", "چهارم", "پنجم", "ششم", "هفتم", "هشتم", "نهم", "دهم", "یازدهم", "دوازدهم",
   "سیزدهم", "چهاردهم", "پانزدهم", "شانزدهم", "هفدهم", "هجدهم", "نوزدهم", "بیستم"];
@@ -289,7 +414,7 @@ export async function scanStatus(env, db) {
      FROM jobs WHERE task LIKE 'scan:%' AND json_extract(data,'$.root') IN (${args.map(() => "?").join(",")})`,
     at, at, ...args,
   );
-  return {...row, lastError: (await db.one(
+  return {...row, auto: await autoStatus(db), lastError: (await db.one(
     `SELECT error FROM jobs WHERE task LIKE 'scan:%' AND error<>'' AND json_extract(data,'$.root') IN (${args.map(() => "?").join(",")}) ORDER BY tries DESC,id LIMIT 1`,
     ...args,
   ))?.error || ""};
@@ -388,49 +513,11 @@ async function scan(env, db, d) {
     let show = d.show;
     if (!show) {
       if (!folder && info.kind !== "video") continue;
-      const old = await db.one(
-        "SELECT (SELECT id FROM shows WHERE source=?) id,(SELECT name FROM shows WHERE source=?) name,(SELECT meta FROM shows WHERE source=?) meta,EXISTS(SELECT 1 FROM removed_sources WHERE source=?) removed",
-        f.id, f.id, f.id, f.id,
-      );
-      if (old.removed) continue;
-      const name = identify(f.name);
-      let meta;
-      // Already linked to a show (merged folder or file), or same anime by name.
-      let linked = old.id ? null : await db.one(
-        "SELECT id,meta FROM shows WHERE id=COALESCE((SELECT show FROM dirs WHERE id=?),(SELECT show FROM media WHERE drive=?))",
-        f.id, f.id,
-      );
-      if (!old.id && !linked) {
-        const key = showKey(f.name);
-        linked = (await db.all("SELECT id,name,meta FROM shows"))
-          // An unnumbered loose file next to a series is a separate movie.
-          .find((x) => showKey(x.name) === key && (folder || /\d/.test(f.name.replace(/\.\w+$/, "")) || JSON.parse(x.meta || "{}").movie));
-      }
-      if (linked) {
-        show = linked.id;
-        meta = JSON.parse(linked.meta || "{}");
-      } else if (old.id) {
-        show = old.id;
-        meta = JSON.parse(old.meta || "{}");
-        if (old.name !== name)
-          await db.run("UPDATE shows SET name=? WHERE id=?", name, show);
-      } else {
-        const seed = Object.hasOwn(catalog, name) ? catalog[name] : {};
-        const prior = await db.one("SELECT payload FROM titles WHERE drive_id=?", f.id);
-        meta = { title: name, movie: !folder, ...seed, ...JSON.parse(prior?.payload || "{}") };
-        // The exclusion is checked again inside the write, so deletion while
-        // this page is in flight cannot recreate the show.
-        const row = await db.one(
-          "INSERT INTO shows(id,source,name,meta,updated,hidden) SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM removed_sources WHERE source=?) ON CONFLICT(source) DO UPDATE SET name=excluded.name RETURNING id,meta",
-          uuid(), f.id, name, JSON.stringify(meta), now(),
-          env.AUTO_PUBLISH === "on" ? +!!meta.hidden : 1, f.id,
-        );
-        if (!row) continue;
-        show = row.id;
-        meta = JSON.parse(row.meta || "{}");
-      }
-      if (env.AUTO_IMPORT !== "off" && !meta.manual && (!meta.automatic || (env.GEMINI_API_KEY && !meta.metadataLocalized)))
-        rows.jobs.push(["meta:" + show, JSON.stringify({show, name}), show]);
+      const entry = await registerEntry(env, db, f, folder);
+      if (!entry) continue;
+      show = entry.show;
+      if (entry.needsMeta)
+        rows.jobs.push(["meta:" + show, JSON.stringify({show, name: entry.name}), show]);
     }
     if (folder) {
       const data = {
@@ -452,10 +539,11 @@ async function scan(env, db, d) {
   await savePage(db, d, rows);
   if (page.nextPageToken) return { ...d, token: page.nextPageToken };
 }
-export async function tick(env, db, scansOnly = false, onlyId = null) {
+export async function tick(env, db, scansOnly = false, onlyId = null, othersOnly = false) {
   const job = await db.one(
     "SELECT * FROM jobs WHERE due<=? AND tries<6" +
       (scansOnly ? " AND task LIKE 'scan:%'" : "") +
+      (othersOnly ? " AND task NOT LIKE 'scan:%'" : "") +
       (onlyId !== null ? " AND id=?" : "") +
       " ORDER BY CASE WHEN task LIKE 'scan:%' THEN 0 ELSE 1 END,due,id LIMIT 1",
     now(), ...(onlyId !== null ? [onlyId] : []),

@@ -43,6 +43,11 @@ const schema=[
 ];
 const prepared=new WeakSet();
 export async function ensureTelegram(db){const key=db.binding||db;if(!prepared.has(key)){await db.batch(schema.map(sql=>db.stmt(sql)));prepared.add(key);}}
+// True when accounts need no owner approval (sign-in wall off, or approval disabled).
+export async function siteOpen(env,db){
+  if(env.MEMBERS_ONLY!=="on")return true;
+  try{return (await db.one("SELECT value FROM app_settings WHERE k='require_login'"))?.value==="0";}catch{return false;}
+}
 const noToken = () => answer({error:"telegram_disabled"},503);
 async function body(req, max=20000){
   if(!req.headers.get("content-type")?.startsWith("application/json") || Number(req.headers.get("content-length"))>max)return null;
@@ -120,9 +125,11 @@ export async function createPairCode(req,env,db,user){
   if(!tokenReady(env))return noToken();
   if(!user || user.id===env.ADMIN_SUB || user.id.startsWith("telegram:"))return answer({error:"pair_unavailable"},403);
   await ensureTelegram(db);
-  // Linking is for ordinary approved Google members only, not owner/editor accounts.
+  // Linking is for ordinary Google members, not owner/editor accounts. An open
+  // site has no approval step, so a member without a role is eligible there.
   const role=await db.one("SELECT role FROM roles WHERE id=?",user.id);
-  if(role?.role!=="member" || await getTelegramAccount(db,user.id))return answer({error:"pair_unavailable"},403);
+  const eligible=role?role.role==="member":await siteOpen(env,db);
+  if(!eligible || await getTelegramAccount(db,user.id))return answer({error:"pair_unavailable"},403);
   const code=hex(crypto.getRandomValues(new Uint8Array(12))).toUpperCase(), expires=clock()+600000;
   await db.run("INSERT INTO telegram_links(hash,member,expires) VALUES(?,?,?) ON CONFLICT(member) DO UPDATE SET hash=excluded.hash,expires=excluded.expires",await sha(code),user.id,expires);
   return answer({code,expires});
@@ -136,14 +143,24 @@ export async function claimPairCode(req,env,db,user,sid){
   if(!/^[A-F0-9]{24}$/.test(code))return answer({error:"invalid_code"},400);
   await ensureTelegram(db);
   const linkHash=await sha(code),account=await getTelegramAccount(db,user.id);
-  const pairing=await db.one("SELECT l.member FROM telegram_links l JOIN members m ON m.id=l.member JOIN roles r ON r.id=m.id WHERE l.hash=? AND l.expires>? AND m.blocked=0 AND r.role='member' AND NOT EXISTS(SELECT 1 FROM telegram_accounts WHERE member=l.member)",linkHash,clock());
+  const open=+(await siteOpen(env,db));
+  const eligible="(r.role='member' OR (r.role IS NULL AND ?=1 AND m.id NOT LIKE 'telegram:%'))";
+  const pairing=await db.one("SELECT l.member FROM telegram_links l JOIN members m ON m.id=l.member LEFT JOIN roles r ON r.id=m.id WHERE l.hash=? AND l.expires>? AND m.blocked=0 AND "+eligible+" AND NOT EXISTS(SELECT 1 FROM telegram_accounts WHERE member=l.member)",linkHash,clock(),open);
   if(!account || !pairing || pairing.member===env.ADMIN_SUB)return answer({error:"invalid_code"},400);
   const old=user.id,target=pairing.member,tg=account.tg_id;
-  // No merging of approved accounts or of existing watch history: pending-only pairing.
+  // Approved Telegram accounts are never overwritten. On an open site the new
+  // Telegram account may already have favorites and history: they are merged.
   // All deletes are conditional on this mapping being changed in the same D1 transaction.
   const guard="EXISTS(SELECT 1 FROM telegram_accounts WHERE tg_id=? AND member=?)";
   const ops=[
-    db.stmt("UPDATE telegram_accounts SET member=? WHERE tg_id=? AND member=? AND NOT EXISTS(SELECT 1 FROM roles WHERE id=?) AND NOT EXISTS(SELECT 1 FROM history WHERE uid=?) AND NOT EXISTS(SELECT 1 FROM fav WHERE uid=?) AND EXISTS(SELECT 1 FROM members WHERE id=? AND blocked=0) AND EXISTS(SELECT 1 FROM telegram_links l JOIN members m ON m.id=l.member JOIN roles r ON r.id=m.id WHERE l.hash=? AND l.member=? AND l.expires>? AND m.blocked=0 AND r.role='member' AND NOT EXISTS(SELECT 1 FROM telegram_accounts WHERE member=l.member))",target,tg,old,old,old,old,old,linkHash,target,clock()),
+    db.stmt("UPDATE telegram_accounts SET member=? WHERE tg_id=? AND member=? AND NOT EXISTS(SELECT 1 FROM roles WHERE id=?) AND (?=1 OR (NOT EXISTS(SELECT 1 FROM history WHERE uid=?) AND NOT EXISTS(SELECT 1 FROM fav WHERE uid=?))) AND EXISTS(SELECT 1 FROM members WHERE id=? AND blocked=0) AND EXISTS(SELECT 1 FROM telegram_links l JOIN members m ON m.id=l.member LEFT JOIN roles r ON r.id=m.id WHERE l.hash=? AND l.member=? AND l.expires>? AND m.blocked=0 AND "+eligible+" AND NOT EXISTS(SELECT 1 FROM telegram_accounts WHERE member=l.member))",target,tg,old,old,open,old,old,old,linkHash,target,clock(),open),
+    db.stmt("CREATE TABLE IF NOT EXISTS seen(uid TEXT,media TEXT,best REAL,done INTEGER,PRIMARY KEY(uid,media))"),
+    db.stmt("CREATE TABLE IF NOT EXISTS downloads(uid TEXT,media TEXT,n INTEGER,stamp INTEGER,PRIMARY KEY(uid,media))"),
+    db.stmt("INSERT OR IGNORE INTO fav(uid,show,since) SELECT ?,show,since FROM fav WHERE uid=? AND "+guard,target,old,tg,target),
+    db.stmt("INSERT INTO history(uid,media,pos,duration,stamp) SELECT ?,media,pos,duration,stamp FROM history WHERE uid=? AND "+guard+" ON CONFLICT(uid,media) DO UPDATE SET pos=excluded.pos,duration=excluded.duration,stamp=excluded.stamp WHERE excluded.stamp>history.stamp",target,old,tg,target),
+    db.stmt("INSERT INTO seen SELECT ?,media,best,done FROM seen WHERE uid=? AND "+guard+" ON CONFLICT(uid,media) DO UPDATE SET best=max(best,excluded.best),done=max(done,excluded.done)",target,old,tg,target),
+    db.stmt("INSERT INTO downloads SELECT ?,media,n,stamp FROM downloads WHERE uid=? AND "+guard+" ON CONFLICT(uid,media) DO UPDATE SET n=n+excluded.n,stamp=max(stamp,excluded.stamp)",target,old,tg,target),
+    ...["fav","history","seen","downloads"].map(t=>db.stmt("DELETE FROM "+t+" WHERE uid=? AND "+guard,old,tg,target)),
     db.stmt("DELETE FROM tickets WHERE session IN (SELECT key FROM sessions WHERE member=?) AND "+guard,old,tg,target),
     db.stmt("DELETE FROM devices WHERE k IN (SELECT key FROM sessions WHERE member=?) AND "+guard,old,tg,target),
     db.stmt("DELETE FROM sessions WHERE member=? AND "+guard,old,tg,target),
@@ -250,17 +267,19 @@ export async function notifyTelegram(env,db){
   if(!tokenReady(env))return 0;
   await ensureTelegram(db);
   const at=clock();
+  // On an open site members have no approval role but still get their alerts.
+  const open=+(await siteOpen(env,db)), admin=env.ADMIN_SUB||"";
   const rows=await db.all(`SELECT a.tg_id,s.id show,s.name,json_extract(s.meta,'$.title') title,m.season,m.ep,min(m.added) added
-    FROM telegram_accounts a JOIN members u ON u.id=a.member JOIN roles r ON r.id=u.id
+    FROM telegram_accounts a JOIN members u ON u.id=a.member LEFT JOIN roles r ON r.id=u.id
     JOIN fav f ON f.uid=u.id JOIN shows s ON s.id=f.show JOIN media m ON m.show=s.id
-    WHERE a.notify=1 AND u.blocked=0 AND s.hidden=0 AND m.active=1 AND m.kind='video' AND m.name NOT LIKE '%_variant%.m3u8'
+    WHERE (r.id IS NOT NULL OR ?=1 OR u.id=?) AND a.notify=1 AND u.blocked=0 AND s.hidden=0 AND m.active=1 AND m.kind='video' AND m.name NOT LIKE '%_variant%.m3u8'
       AND NOT EXISTS(SELECT 1 FROM telegram_deliveries d WHERE d.tg_id=a.tg_id AND d.show=s.id AND d.season=m.season AND d.ep=m.ep)
     GROUP BY a.tg_id,s.id,m.season,m.ep
     HAVING min(m.added)>max(f.since,a.notify_since) AND min(m.added)>?
-    ORDER BY added LIMIT 3`,at-7*86400000);
+    ORDER BY added LIMIT 3`,open,admin,at-7*86400000);
   let count=0;
   for(const row of rows){
-    const claim=await db.run("INSERT OR IGNORE INTO telegram_deliveries SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM telegram_accounts a JOIN members u ON u.id=a.member JOIN roles r ON r.id=u.id JOIN fav f ON f.uid=u.id JOIN shows s ON s.id=f.show WHERE a.tg_id=? AND a.notify=1 AND u.blocked=0 AND s.id=? AND s.hidden=0)",row.tg_id,row.show,row.season,row.ep,at,row.tg_id,row.show);
+    const claim=await db.run("INSERT OR IGNORE INTO telegram_deliveries SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM telegram_accounts a JOIN members u ON u.id=a.member LEFT JOIN roles r ON r.id=u.id JOIN fav f ON f.uid=u.id JOIN shows s ON s.id=f.show WHERE (r.id IS NOT NULL OR ?=1 OR u.id=?) AND a.tg_id=? AND a.notify=1 AND u.blocked=0 AND s.id=? AND s.hidden=0)",row.tg_id,row.show,row.season,row.ep,at,open,admin,row.tg_id,row.show);
     if(!claim.meta.changes)continue;
     const send=await botApi(env,"sendMessage",{chat_id:row.tg_id,text:"قسمت جدید در اوکیما 🔴\n"+clean(row.title||row.name,150)+"\nفصل "+row.season+" · قسمت "+row.ep,reply_markup:launchMarkup(env,row.show)});
     if(send.ok)count++;
