@@ -3,6 +3,7 @@
   "version": "3.0.0",
   "description": "",
   "scripts": {
+    "pretest": "node -e \"import('@sparticuz/chromium').then((m) => m.default.executablePath())\"",
     "test": "npm run build && node --test tests/*.test.mjs",
     "build": "tsc --noEmit && vite build",
     "demo": "node tests/demo.mjs",
