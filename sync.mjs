@@ -14,6 +14,19 @@ export function database(env) {
     batch: (a) => env.DB.batch(a),
   };
 }
+// Counts D1 statements, so a cron run can stop before the per-run limit.
+export function metered(db) {
+  const meter = { used: 0 };
+  const count = (name) => (...args) => (meter.used++, db[name](...args));
+  return {
+    ...db,
+    meter,
+    run: count("run"),
+    one: count("one"),
+    all: count("all"),
+    batch: (ops) => ((meter.used += ops.length), db.batch(ops)),
+  };
+}
 export function norm(s) {
   return s
     .toLowerCase()
@@ -220,14 +233,26 @@ export async function autoStatus(db) {
     return null;
   }
 }
+// A finished full pass rests this long before the next one. Without the rest,
+// the faster queue would re-read the whole library around the clock.
+const FULL_SCAN_REST = 30 * 60000;
 // The unattended 3-minute update. "at" is the last successful check.
 export async function autoSync(env, db) {
   let added = 0, error = "";
   const failed = (e) => { error = String(e?.message || e).slice(0, 120); };
-  try { await start(env, db); } catch (e) { failed(e); }
-  try { added = await addNewFiles(env, db); } catch (e) { failed(e); }
-  const prior = error ? await autoStatus(db) : null;
   await db.run("CREATE TABLE IF NOT EXISTS app_settings(k TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  try { added = await addNewFiles(env, db); } catch (e) { failed(e); }
+  try {
+    const last = +(await db.one("SELECT value FROM app_settings WHERE k='full_scan'"))?.value || 0;
+    const busy = await db.one("SELECT 1 FROM jobs WHERE task LIKE 'scan:%' LIMIT 1");
+    // A large HLS upload holds more files than the quick check reads, so new
+    // videos start a full pass at once.
+    if (busy || added || now() - last >= FULL_SCAN_REST) {
+      await start(env, db);
+      await db.run("INSERT OR REPLACE INTO app_settings VALUES('full_scan',?)", String(now()));
+    }
+  } catch (e) { failed(e); }
+  const prior = error ? await autoStatus(db) : null;
   await db.run(
     "INSERT OR REPLACE INTO app_settings VALUES('auto_sync',?)",
     JSON.stringify({ at: error ? prior?.at || 0 : now(), added, error }),
@@ -312,7 +337,8 @@ export function parse(name, dir = "") {
           ? "part"
           : "ignore";
   // Segments are found by file name only; skip the work for hundreds of them.
-  const { season, ep } = kind === "part" ? { season: 1, ep: 1 } : numbers(base, dir);
+  if (kind === "part") return { kind, season: 1, ep: 1, version: ext.toUpperCase() };
+  const { season, ep } = numbers(base, dir);
   return {
     kind,
     season,
@@ -539,11 +565,12 @@ async function scan(env, db, d) {
   await savePage(db, d, rows);
   if (page.nextPageToken) return { ...d, token: page.nextPageToken };
 }
-export async function tick(env, db, scansOnly = false, onlyId = null, othersOnly = false) {
+export async function tick(env, db, scansOnly = false, onlyId = null, othersOnly = false, driveOnly = false) {
   const job = await db.one(
     "SELECT * FROM jobs WHERE due<=? AND tries<6" +
       (scansOnly ? " AND task LIKE 'scan:%'" : "") +
       (othersOnly ? " AND task NOT LIKE 'scan:%'" : "") +
+      (driveOnly ? " AND task NOT LIKE 'meta:%'" : "") +
       (onlyId !== null ? " AND id=?" : "") +
       " ORDER BY CASE WHEN task LIKE 'scan:%' THEN 0 ELSE 1 END,due,id LIMIT 1",
     now(), ...(onlyId !== null ? [onlyId] : []),
@@ -659,6 +686,22 @@ export async function tick(env, db, scansOnly = false, onlyId = null, othersOnly
       job.id,
       lock,
     );
+    return "failed";
   }
   return true;
+}
+// One cron run works through many queued pages. HLS libraries queue at least one
+// page per episode folder, so a single page per minute took hours.
+const PAGE_COST = 12; // D1 statements one scan page can use
+export async function drainQueue(env, db, budget, ms = 45000) {
+  const until = now() + ms;
+  const room = () => db.meter.used + PAGE_COST <= budget && now() < until;
+  // One page always runs, even when other cron work used up the budget.
+  await tick(env, db);
+  // Scans sort first; give one metadata or label job its turn beside them.
+  if (room()) await tick(env, db, false, null, true);
+  // Then scan pages and labels. Metadata stays at one a run for provider limits.
+  let failures = 0, result;
+  while (failures < 3 && room() && (result = await tick(env, db, false, null, false, true)))
+    if (result === "failed") failures++;
 }

@@ -104,6 +104,24 @@ function isProfileCover(a){
   }
   return false;
 }
+// The translation model cuts off long input, so each line is sent as short
+// pieces that end at a sentence, or at a space when a sentence is too long.
+function textPieces(text, max = 400) {
+  return text.split(/\r?\n/).map((line) => {
+    const pieces = [];
+    let rest = line.trim();
+    while (rest.length > max) {
+      const head = rest.slice(0, max + 1);
+      let cut = Math.max(...[". ", "! ", "? ", "; "].map((mark) => head.lastIndexOf(mark))) + 1;
+      if (cut < max / 3) cut = head.lastIndexOf(" ");
+      if (cut < 1) cut = max;
+      pieces.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) pieces.push(rest);
+    return pieces;
+  });
+}
 async function route(req, env) {
   const url = new URL(req.url),
     p = url.pathname;
@@ -290,6 +308,9 @@ async function route(req, env) {
       email: user?.email,
       telegram: telegramMe,
       telegramEnabled: !!env.TELEGRAM_BOT_TOKEN,
+      // A signed-in Telegram-only account can still enter a website link code
+      // here (open site). claimPairCode() checks every condition again.
+      telegramLinkable: !!telegramMe && !telegramMe.linked && !membership,
       feedbackEnabled: !!uid && feedbackConfigured(env),
       historyKey: uid ? await digest("watch:"+uid) : null,
       role: user ? "member" : "guest",
@@ -900,17 +921,26 @@ async function route(req, env) {
     }
     if (p === "/api/admin/translate" && !env.AI) return json({}, 503);
     if (p === "/api/admin/translate" && env.AI) {
-      const x = await env.AI.run("@cf/meta/m2m100-1.2b", {
-        text: String(b.text).slice(0, 3000),
-        source_lang: "en",
-        target_lang: "fa",
-      });
-      return json({ text: x.translated_text });
+      const lines = [];
+      // One request at a time, keeping the paragraphs of the description.
+      for (const pieces of textPieces(String(b.text || "").slice(0, 3000))) {
+        const translated = [];
+        for (const text of pieces) {
+          const x = await env.AI.run("@cf/meta/m2m100-1.2b", {
+            text,
+            source_lang: "en",
+            target_lang: "fa",
+          });
+          translated.push(x.translated_text);
+        }
+        lines.push(translated.join(" "));
+      }
+      return json({ text: lines.join("\n") });
     }
   }
   return json({}, 404);
 }
-import { database, start, tick, uuid, norm, now, enqueue, removeShow, scanStatus, addNewFiles } from "./sync.mjs";
+import { database, start, tick, uuid, norm, now, enqueue, removeShow, scanStatus, autoSync, drainQueue, metered } from "./sync.mjs";
 import { stream } from "./stream.mjs";
 // The statistics tables are created on first use, so upgrading needs no manual SQL step.
 const statsReady = new WeakSet();
@@ -939,7 +969,7 @@ export default {
     }
   },
   async scheduled(evt, env) {
-    const db = database(env);
+    const db = metered(database(env));
     await db.batch([
       db.stmt("DELETE FROM devices WHERE k NOT IN (SELECT key FROM sessions)"),
       db.stmt("DELETE FROM tickets WHERE expires<?", now()),
@@ -951,13 +981,6 @@ export default {
       db.stmt("DELETE FROM admin_sessions WHERE expires<?", now()),
       db.stmt("DELETE FROM audit WHERE stamp<?", now() - 90 * 86400000),
     ]);
-    if (env.DRIVE_REFRESH) {
-      if (new Date(evt.scheduledTime || now()).getUTCMinutes() % 5 === 0)
-        await start(env, db);
-      await tick(env, db);
-      try { await addNewFiles(env, db); }
-      catch { console.warn("New file check delayed"); }
-    }
     // Existing cron also delivers optional favorites notifications; independent
     // of Drive sync and limited to a small batch to respect Worker quotas.
     if (env.TELEGRAM_BOT_TOKEN) {
@@ -966,6 +989,13 @@ export default {
         if(minute%5===0) await notifyTelegram(env,db);
         if(minute===30) await telegramMaintenance(env,db);
       }catch{console.warn("Telegram scheduled work delayed");}
+    }
+    // Drive sync runs last: it takes whatever is left of this run's limits.
+    if (env.DRIVE_REFRESH) {
+      if (new Date(evt.scheduledTime || now()).getUTCMinutes() % 3 === 0)
+        await autoSync(env, db);
+      // D1 allows 50 statements a run on Workers Free and 1000 on Paid.
+      await drainQueue(env, db, Number(env.SYNC_BUDGET) || 45);
     }
   },
 };
