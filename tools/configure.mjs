@@ -1,8 +1,8 @@
 import { createInterface } from "node:readline/promises";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 const ui = createInterface({ input: process.stdin, output: process.stdout });
-const path = new URL("../wrangler.jsonc", import.meta.url);
-const cfg = JSON.parse(readFileSync(path, "utf8"));
+// Saved to an untracked file, never to wrangler.jsonc.
+const path = new URL("../.env.deploy", import.meta.url);
 try {
   const id = (await ui.question("D1 Database ID: ")).trim();
   if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))
@@ -19,13 +19,15 @@ try {
   ).trim();
   if (!/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+\/?$/i.test(url))
     throw Error("Invalid HTTPS origin");
-  cfg.vars.ORIGIN = new URL(url).origin;
-  cfg.vars.FOLDER_ID = folder;
-  cfg.d1_databases[0].database_id = id;
-  writeFileSync(path, JSON.stringify(cfg, null, 2) + "\n");
+  const origin = new URL(url).origin;
+  writeFileSync(
+    path,
+    `OKIMA_D1_ID=${id}\nOKIMA_FOLDER_ID=${folder}\nOKIMA_ORIGIN=${origin}\n`,
+    { mode: 0o600 },
+  );
   console.log(
-    "Saved wrangler.jsonc. Google redirect URI: " +
-      cfg.vars.ORIGIN +
+    "Saved .env.deploy (private, ignored by Git). Add the same three names in Cloudflare: Settings > Build > Build variables and secrets.\nGoogle redirect URI: " +
+      origin +
       "/api/callback",
   );
 } finally {
