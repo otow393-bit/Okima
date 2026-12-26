@@ -115,6 +115,31 @@ function useLoad(url: string): [any, () => void] {
   }, [url, n, retry]);
   return [v, retry];
 }
+// useLoad plus silent refreshes (timer or changed stamp) without a skeleton flash.
+function useLive(url: string, every = 0, stamp: unknown = 0): [any, () => void] {
+  const [first, again] = useLoad(url);
+  const [next, setNext] = state<{ url: string; data: any } | null>(null);
+  const reload = React.useCallback(() => { setNext(null); again(); }, [again]);
+  const poll = React.useCallback((signal: AbortSignal) => {
+    if (!url || document.hidden) return;
+    void api(url, undefined, signal)
+      .then((data) => { if (!signal.aborted) setNext({ url, data }); })
+      .catch(() => {});
+  }, [url]);
+  effect(() => {
+    if (!every) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => poll(controller.signal), every);
+    return () => { window.clearInterval(timer); controller.abort(); };
+  }, [poll, every]);
+  effect(() => {
+    if (!stamp) return;
+    const controller = new AbortController();
+    poll(controller.signal);
+    return () => controller.abort();
+  }, [stamp]);
+  return [next?.url === url ? next.data : first, reload];
+}
 function Loading({ v, kind = "panel" }: any) {
   if (v?.failure) return (
     <section className="load-error" role="alert">
@@ -1124,9 +1149,8 @@ function Watch({ s, m, list }: any) {
       if(resumeAt.current>0 && resumeAt.current<v.duration){v.currentTime=resumeAt.current;resumeAt.current=0;}
       else if (at > 0 && at < v.duration) v.currentTime = at;
       else if (saved>0 && saved<v.duration && saved/savedDuration<0.96) v.currentTime=saved;
-      // Only the position stored on the server counts as saved. After a stall,
-      // v.currentTime can already be past 0 although nothing was sent.
-      lastSaved=lastQueued=remote>0?remote:-1;
+      lastSaved=v.currentTime;
+      lastQueued=v.currentTime;
       v.playbackRate = +me.profile.speed || 1;
       setRate(v.playbackRate);
     };
@@ -3532,77 +3556,29 @@ function AccessSwitch() {
   );
 }
 function Admin() {
-  const [syncing, setSyncing] = state(false);
-  const [syncInfo, setSyncInfo] = state<Row | null>(null);
-  const [syncMessage, setSyncMessage] = state("");
   const [deleting, setDeleting] = state("");
   const [removed, setRemoved] = state<string[]>([]);
-  const syncBusy = useRef(false), mounted = useRef(true),
-    pendingBefore = useRef<number | null>(null);
-  const [stats, refresh] = useLoad("admin/stats"),
-    [selected, pick] = state<string[]>([]),
-    [rows, reload] = useLoad("admin/list?" + params);
   const tab = params.get("tab") || "dashboard";
+  // The server updates Drive by itself every 3 minutes; the panel follows it.
+  const [stats, refresh] = useLive(id || tab === "telegram" ? "" : "admin/stats", 20000),
+    [selected, pick] = state<string[]>([]);
+  const [rows, reload] = useLive(
+    id || tab === "telegram" ? "" : "admin/list?" + params,
+    180000,
+    stats?.stats ? [stats.sync?.auto?.at, stats.stats.files, stats.stats.shows].join(":") : 0,
+  );
   usePageReady(!id && !(tab==="telegram"&&me.role==="owner") && !!(stats?.failure||rows?.failure||(stats&&rows)));
-  // Keep progress visible, even when cron is doing the work.
-  effect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  effect(() => {
-    if (id || syncing || tab==="telegram") return;
-    let live = true;
-    const poll = async () => {
-      try {
-        const status = await api("admin/sync-status");
-        if (live) setSyncInfo(status);
-      } catch { /* the manual button reports connection errors */ }
-    };
-    void poll();
-    const timer = window.setInterval(poll, 10000);
-    return () => { live = false; window.clearInterval(timer); };
-  }, [syncing]);
-  effect(() => {
-    // Refresh once when background processing settles. Do not reload the
-    // entire page after every Drive page or rely on a stale stats snapshot.
-    if (!syncInfo || syncing) return;
-    if (pendingBefore.current && !syncInfo.pending) {
-      refresh(); reload();
-      setSyncMessage(syncInfo.failed ? "برخی پوشه‌ها خطا دارند." : "اسکن فایل‌های درایو تکمیل شد.");
-    }
-    pendingBefore.current = syncInfo.pending;
-  }, [syncInfo?.pending, syncing]);
-  async function runSync() {
-    if (syncBusy.current) return;
-    syncBusy.current = true;
-    setSyncing(true);
-    setSyncMessage("");
-    try {
-      let status = await api("admin/sync", {});
-      while (mounted.current) {
-        setSyncInfo(status);
-        if (!status.pending || (!status.ready && !status.running)) break;
-        // One page per request keeps the Worker within its execution limits.
-        await new Promise(r => setTimeout(r, status.ready ? 1800 : 4000));
-        if (!mounted.current) return;
-        status = status.ready
-          ? await api("admin/sync-step", {})
-          : await api("admin/sync-status");
-      }
-      if (!mounted.current) return;
-      setSyncMessage(status.failed
-        ? "برخی پوشه‌ها خطا دارند. جزئیات را در صف پردازش ببینید."
-        : status.pending
-          ? "ادامهٔ همگام‌سازی در پس‌زمینه انجام می‌شود."
-          : "اسکن فایل‌های درایو تکمیل شد.");
-      refresh(); reload();
-    } catch (e) {
-      if (mounted.current) setSyncMessage("ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید. " + (e instanceof Error ? e.message : ""));
-    } finally {
-      syncBusy.current = false;
-      if (mounted.current) setSyncing(false);
-    }
-  }
+  const syncInfo: Row | undefined = stats?.sync;
+  const autoAt = Number(syncInfo?.auto?.at) || 0;
+  const autoTime = autoAt
+    ? new Date(autoAt).toLocaleString("fa-IR", {
+        ...(new Date(autoAt).toDateString() === new Date().toDateString()
+          ? {}
+          : { month: "long" as const, day: "numeric" as const }),
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "هنوز انجام نشده";
   async function deleteShow(s: Row) {
     if (deleting || !window.confirm(
       "اثر «" + (s.title || s.name) + "» و قسمت‌ها و سابقهٔ تماشای آن از اوکیما حذف شوند؟\nفایل‌های اصلی گوگل درایو باقی می‌مانند و همگام‌سازی دوباره این اثر را وارد نمی‌کند."
@@ -3645,26 +3621,22 @@ function Admin() {
             )[tab] || "داشبورد"}
           </h1>
         </div>
-        <button
-          className="primary"
-          disabled={syncing}
-          onClick={runSync}
-        >
-          {syncing ? "در حال همگام‌سازی…" : "همگام‌سازی درایو"}
-        </button>
+        <div role="status" style={{ display: "grid", gap: 4, textAlign: "end" }}>
+          <span style={{ fontSize: 12, opacity: 0.75 }}>آخرین به‌روزرسانی خودکار</span>
+          <strong style={{ fontSize: 18 }}>{autoTime}</strong>
+        </div>
       </div>
       {tab === "dashboard" && me.role === "owner" && <AccessSwitch />}
-      {(syncMessage || syncInfo?.total > 0 || syncing) && (
+      {(syncInfo?.total > 0 || syncInfo?.auto?.error) && (
         <div className="admin-sync-state" role="status">
           <div className="admin-sync-line">
-            <span className={syncing || syncInfo?.running ? "sync-dot sync-dot-active" : "sync-dot"} />
-            <strong>{syncing ? "همگام‌سازی در حال انجام است" : syncInfo?.failed ? "خطا در همگام‌سازی" : syncInfo?.pending ? "در صف همگام‌سازی" : "وضعیت همگام‌سازی"}</strong>
+            <span className={syncInfo.running ? "sync-dot sync-dot-active" : "sync-dot"} />
+            <strong>{syncInfo.failed || syncInfo.auto?.error ? "خطا در همگام‌سازی" : "بررسی کامل درایو در پس‌زمینه"}</strong>
           </div>
-          {syncInfo && <div className="admin-sync-counts">
+          <div className="admin-sync-counts">
             <span>باقی‌مانده: {syncInfo.pending}</span><span>آماده: {syncInfo.ready}</span><span>خطای نهایی: {syncInfo.failed}</span>
-          </div>}
-          {syncMessage && <p>{syncMessage}</p>}
-          {syncInfo?.lastError && <small dir="auto">{syncInfo.lastError}</small>}
+          </div>
+          {(syncInfo.auto?.error || syncInfo.lastError) && <small dir="auto">{syncInfo.auto?.error || syncInfo.lastError}</small>}
         </div>
       )}
       <div className="admin-metrics">
@@ -3708,8 +3680,7 @@ function Admin() {
                 <button
                   onClick={async () => {
                     try {
-                      const status = await api("admin/retry", { id: j.id });
-                      setSyncInfo(status);
+                      await api("admin/retry", { id: j.id });
                       refresh(); reload();
                       toast("تلاش دوباره انجام شد.");
                     } catch (e) {
@@ -3748,7 +3719,7 @@ function Admin() {
             <input type="hidden" name="tab" value={tab} />
             <input
               name="q"
-              placeholder="جست‌وجو"
+              placeholder="جست‌وجوی نام انیمه"
               defaultValue={params.get("q") || ""}
             />
             <label>
@@ -3793,7 +3764,7 @@ function Admin() {
               />
               <div className="admin-show-main">
                 <bdi className="admin-show-title">{s.title || s.name}</bdi>
-                <small>{s.hidden ? "پیش‌نویس" : "منتشرشده"}</small>
+                <small>{s.hidden ? "پیش‌نویس" : "منتشرشده"} · {s.episodes || 0} قسمت</small>
                 <div className="admin-show-actions">
                   <a href={"/admin/" + s.id}>ویرایش</a>
                   {me.role === "owner" && (
@@ -4161,7 +4132,7 @@ async function telegramApi(route:string,body?:any,signal?:AbortSignal,timeout=10
 const telegramProblem=(e:any)=>e instanceof RequestFailure ? connectionMessage(e.code)
   : /^Telegram SDK/i.test(e?.message||"") ? t("اتصال به سرویس تلگرام برقرار نشد. دوباره تلاش کن.","Could not load Telegram. Try again.","تعذر تحميل تلغرام. حاول مجددًا.")
   : telegramError(e instanceof Error?e.message:"network");
-function MiniGate({resume=false}:{resume?:boolean}){
+function MiniGate({ resume = false, onGuest }: { resume?: boolean; onGuest?: () => void }) {
   const [status,setStatus]=state<"loading"|"pending"|"error"|"ready">("loading");
   usePageReady(status==="pending"||status==="error");
   const [problem,setProblem]=state("");
@@ -4201,7 +4172,8 @@ function MiniGate({resume=false}:{resume?:boolean}){
         const signed=await telegramApi("telegram/login",{initData:tg.initData},controller.signal,15000);
         if(!live)return;
         setPerson(signed.telegram);
-        rememberMiniPath(miniStartPath(signed.startParam));
+        const start=miniStartPath(signed.startParam);
+        rememberMiniPath(resume && start==="/" ? location.pathname : start);
         if(signed.pending){setStatus("pending");return;}
         setStatus("ready");
         const verified=await telegramApi("me",undefined,controller.signal);
@@ -4277,6 +4249,7 @@ function MiniGate({resume=false}:{resume?:boolean}){
         {bot&&<a href={bot} className="primary">{t("باز کردن در تلگرام","Open in Telegram","افتح في تلغرام")}</a>}
         <button className="mini-secondary" onClick={()=>{clearMiniSignedOut();setStatus("loading");repeat(x=>x+1);}}>{miniSignedOut()?t("ورود دوباره","Sign in again","تسجيل الدخول مجددًا"):t("تلاش دوباره","Try again","حاول مجددًا")}</button>
         {currentTelegram()?.initData&&<button className="mini-secondary" onClick={()=>currentTelegram()?.close?.()}>{t("بستن و باز کردن دوباره اپ","Close and reopen","أغلق التطبيق وأعد فتحه")}</button>}
+        {onGuest&&<button type="button" className="mini-text-button" onClick={onGuest}>{t("ادامه به‌عنوان مهمان","Continue as guest","المتابعة كضيف")}</button>}
         {!currentTelegram()?.initData&&<a className="mini-text-button" href="/" onClick={()=>{try{sessionStorage.removeItem("okima-mini");}catch{}}}>{t("ورود از سایت","Website sign-in","الدخول من الموقع")}</a>}
       </>}
       {problem&&<p className="mini-error" role="alert">{problem}</p>}
@@ -4290,6 +4263,13 @@ function TelegramAccountPanel(){
   const [notice,setNotice]=state("");
   const [busy,setBusy]=state(false);
   const [notify,setNotify]=state(!!me.telegram?.notifications);
+  const [linkCode,setLinkCode]=state("");
+  const link=async(e:React.FormEvent)=>{
+    e.preventDefault(); if(busy)return;
+    setBusy(true);setNotice("");
+    try{await telegramApi("telegram/pair",{code:linkCode});reloadPage();}
+    catch(e){setNotice(telegramProblem(e));setBusy(false);}
+  };
   if(!me.telegramEnabled&&!miniContext())return null;
   const url=botLink(config?.username||"");
   const toastStatus=(message:string)=>setNotice(message);
@@ -4320,10 +4300,15 @@ function TelegramAccountPanel(){
     {me.telegram?<>
       <div className="mini-account-user"><bdi>{me.telegram.name}</bdi><small dir="ltr">{me.telegram.username?"@"+me.telegram.username:"ID "+me.telegram.id}</small></div>
       <button type="button" className="account-option mini-notify" onClick={alerts} disabled={busy} aria-pressed={notify}><AccountIcon name="bell"/><span>{t("اعلان قسمت‌های جدید فهرست من","New episode alerts","إشعارات الحلقات الجديدة")}</span><span className={"mini-toggle"+(notify?" on":"")} aria-hidden="true"/></button>
+      {me.telegramLinkable&&<form className="mini-pair-form" onSubmit={link}>
+        <label>{t("حساب سایت داری؟ کد اتصال را وارد کن","Have a website account? Enter its link code","لديك حساب في الموقع؟ أدخل رمز الربط")}</label>
+        <input dir="ltr" value={linkCode} onChange={e=>setLinkCode(e.target.value)} placeholder="XXXX XXXX XXXX XXXX XXXX XXXX" autoComplete="off" maxLength={35} required/>
+        <button className="mini-secondary" disabled={busy}>{t("اتصال حساب‌ها","Link accounts","ربط الحسابين")}</button>
+      </form>}
     </>:<>
       <p>{t("حساب سایت را به تلگرام وصل کن تا فهرست و سابقهٔ تماشا مشترک بماند.","Link your website account to keep your watchlist and history in sync.","اربط حساب الموقع للاحتفاظ بالقائمة والسجل.")}</p>
       <button type="button" className="mini-secondary" onClick={makeCode} disabled={busy}>{t("دریافت کد اتصال","Get link code","الحصول على رمز الربط")}</button>
-      {pairCode&&<div className="mini-code"><bdi dir="ltr">{pairCode.match(/.{1,4}/g)?.join(" ")}</bdi><button type="button" onClick={async()=>{try{await navigator.clipboard.writeText(pairCode);toastStatus(t("کپی شد","Copied","تم النسخ"));}catch{window.prompt("Code",pairCode);}}}>{t("کپی","Copy","نسخ")}</button><small>{t("۱۰ دقیقه معتبر؛ در صفحهٔ انتظار تلگرام وارد کن. کد را با دیگران به اشتراک نگذار.","Expires in 10 minutes. Enter it in the pending Telegram screen; do not share it.","صالح لعشر دقائق. أدخله في شاشة انتظار تلغرام ولا تشاركه.")}</small></div>}
+      {pairCode&&<div className="mini-code"><bdi dir="ltr">{pairCode.match(/.{1,4}/g)?.join(" ")}</bdi><button type="button" onClick={async()=>{try{await navigator.clipboard.writeText(pairCode);toastStatus(t("کپی شد","Copied","تم النسخ"));}catch{window.prompt("Code",pairCode);}}}>{t("کپی","Copy","نسخ")}</button><small>{t("۱۰ دقیقه معتبر؛ در اپ تلگرام (صفحهٔ انتظار یا حساب کاربری) وارد کن. کد را با دیگران به اشتراک نگذار.","Expires in 10 minutes. Enter it in the Telegram app (waiting screen or account page); do not share it.","صالح لعشر دقائق. أدخله في شاشة انتظار تلغرام ولا تشاركه.")}</small></div>}
     </>}
     {url&&<a className="account-option" href={url} onClick={e=>{if(miniContext()&&currentTelegram()?.openTelegramLink){e.preventDefault();currentTelegram().openTelegramLink("https://t.me/"+config.username);}}}><TelegramIcon/><span>{t("ربات اوکیما","Okima bot","بوت أوكيما")}</span><AccountIcon name="chevron"/></a>}
     {miniContext()&&<>
@@ -4404,6 +4389,7 @@ function SiteFooter(){
 }
 function App() {
   const [user] = useLoad("me");
+  const [skipMini, setSkipMini] = state(false);
   effect(()=>{
     if(!user?.historyKey||user.pending)return;
     const flush=()=>{void flushPositions(user.historyKey);};
@@ -4417,6 +4403,10 @@ function App() {
     if(miniContext())return <MiniGate resume/>;
     return <Welcome pending={user.pending} />;
   }
+  // An open site never shows the sign-in wall, so sign Mini App users in here;
+  // without an account they could not link accounts or receive alerts.
+  if (user.guest && !skipMini && miniContext() && !miniSignedOut())
+    return <MiniGate resume onGuest={() => setSkipMini(true)} />;
   me = user.guest ? { ...user, profile: {} } : user;
   const needsAccount =
     me.guest &&
