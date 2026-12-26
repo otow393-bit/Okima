@@ -7,7 +7,12 @@ client=input('Google web client ID: ').strip()
 secret=getpass.getpass('Google web client secret: ').strip()
 redirect='http://127.0.0.1:8765/'
 state=secrets.token_urlsafe(32)
-params=dict(client_id=client,redirect_uri=redirect,response_type='code',scope='https://www.googleapis.com/auth/drive.readonly',state=state,prompt='consent',access_type='offline')
+import sys
+scope='https://www.googleapis.com/auth/drive.readonly'
+if '--manage-drive' in sys.argv:
+ if input('Grant full Google Drive access for file management? Type MANAGE: ')!='MANAGE':raise SystemExit('Cancelled')
+ scope='https://www.googleapis.com/auth/drive'
+params=dict(client_id=client,redirect_uri=redirect,response_type='code',scope=scope,state=state,prompt='consent',access_type='offline')
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*a):pass
  def do_GET(self):

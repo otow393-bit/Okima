@@ -28,11 +28,11 @@ if (!origin && !folder && !database && !required) {
 }
 
 // Report names only, so that values never reach a build log.
-const folders = folder.split(",").map((x) => x.trim());
+const folders = [...new Set(folder.split(",").map((x) => x.trim()).filter(Boolean))];
 const invalid = [
   !(/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+\/?$/i.test(origin) && !/your-subdomain/i.test(origin)) &&
     "OKIMA_ORIGIN",
-  !folders.every((x) => /^[\w-]{5,150}$/.test(x) && x !== "YOUR_DRIVE_FOLDER_ID") &&
+  (!folders.length || !folders.every((x) => /^[\w-]{5,150}$/.test(x) && x !== "YOUR_DRIVE_FOLDER_ID")) &&
     "OKIMA_FOLDER_ID",
   !(/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(database) && /[1-9a-f]/i.test(database)) &&
     "OKIMA_D1_ID",

@@ -6,7 +6,7 @@ const dir = mkdtempSync(join(tmpdir(), 'okima-shaka-'));
 try {
   const version = '5.3.0';
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const output = execFileSync(npm, ['pack', `shaka-player@${version}`, '--ignore-scripts', '--json', '--pack-destination', dir], {encoding:'utf8', shell:process.platform === 'win32'});
+  const output = execFileSync(npm, ['pack', `shaka-player@${version}`, '--prefer-offline','--ignore-scripts', '--json', '--pack-destination', dir], {encoding:'utf8', shell:process.platform === 'win32'});
   const file = JSON.parse(output)[0].filename;
   execFileSync('tar', ['-xzf', join(dir,file), '-C',dir]);
   mkdirSync('public/vendor',{recursive:true});

@@ -7,13 +7,10 @@ try {
   const id = (await ui.question("D1 Database ID: ")).trim();
   if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))
     throw Error("Invalid D1 ID");
-  const folder = (await ui.question("Drive folder ID or URL: "))
-    .trim()
-    .split("/folders/")
-    .pop()
-    .split("?")[0]
-    .replace(/\/$/, "");
-  if (!/^[\w-]{5,150}$/.test(folder)) throw Error("Invalid Drive folder ID");
+  const folders = (await ui.question("Drive folder IDs or URLs (comma separated): "))
+    .split(",").map(x=>x.trim()).filter(Boolean).map(x=>x.split("/folders/").pop().split("?")[0].replace(/\/$/,""));
+  if(!folders.length || folders.some(x=>!/^[\w-]{5,150}$/.test(x))) throw Error("Invalid Drive folder ID");
+  const folder=[...new Set(folders)].join(",");
   const url = (
     await ui.question("Site URL (https://okima.YOUR-SUBDOMAIN.workers.dev): ")
   ).trim();
