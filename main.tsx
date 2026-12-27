@@ -10,6 +10,8 @@ import { loadShaka } from "./shaka-loader";
 import "./style.css";
 import "./telegram.css";
 import "./performance.css";
+import "./party.css";
+import PartyPage, { usePartySync, type PartyLink } from "./party.tsx";
 import { installPageLoader, pageContentReady, setPageLoaderLanguage, assignPage, replacePage, reloadPage } from "./page-loader";
 import { requestJSON, RequestFailure, recoverable } from "./network.mjs";
 import { miniContext, miniSignedOut, clearMiniSignedOut, activateMini, currentTelegram, miniStartPath, rememberMiniPath, takeMiniPath, miniLogout, botLink } from "./telegram-client";
@@ -987,7 +989,12 @@ function decodeSubtitle(buffer: ArrayBuffer, encoding = "auto"): string {
   } catch {}
   return new TextDecoder("windows-1256").decode(b);
 }
-function Watch({ s, m, list }: any) {
+function Watch({ s, m, list, party }: { s: Row; m: Row; list: Row[]; party?: PartyLink }) {
+  // In a watch party the shared settings belong to the room, not to this device.
+  const locked = !!party && !party.controls;
+  const partyRef = useRef(party);
+  partyRef.current = party;
+  const subKey = useRef("");
   const prefKey="okima:player:"+(me.historyKey||"guest");
   const [prefs]=state<Row>(()=>{try{const v=JSON.parse(stored(prefKey));return v&&typeof v==="object"?v:{};}catch{return {};}});
   const subController=useRef<AbortController|null>(null);
@@ -1013,27 +1020,32 @@ function Watch({ s, m, list }: any) {
     [duration, setDuration] = state(0),
     [playing, setPlaying] = state(false),
     [cues, setCues] = state<{ start: number; end: number; text: string }[]>([]),
-    [offset, setOffset] = state(()=>Number(stored(prefKey+":offset:"+m.id))||0),
+    [offset, setOffset] = state(()=>party ? Number(party.view?.offset)||0 : Number(stored(prefKey+":offset:"+m.id))||0),
     [font, setFont] = state<number>(prefs.font||22),
     [color, setColor] = state<string>(prefs.color||"#ffffff"),
     [position, setPosition] = state<number>(prefs.position||12),
     [subName, setSubName] = state(""),
     [rate, setRate] = state(1),
     [muted, setMuted] = state(false);
-  effect(()=>{Object.assign(prefs,{font,color,position});storeValue(prefKey,JSON.stringify(prefs));},[font,color,position]);
+  effect(()=>{if(locked)return;Object.assign(prefs,{font,color,position});storeValue(prefKey,JSON.stringify(prefs));},[font,color,position]);
   effect(()=>()=>subController.current?.abort(),[]);
-  effect(()=>storeValue(prefKey+":offset:"+m.id,String(offset)),[offset,m.id]);
+  effect(()=>{if(!party)storeValue(prefKey+":offset:"+m.id,String(offset));},[offset,m.id]);
   const stage = useRef<HTMLDivElement>(null),
     tap = useRef({ at: 0, side: 0 });
+  const hostOnly = () =>
+    message(t("پخش را میزبان کنترل می‌کند.", "The host controls playback.", "المضيف يتحكم بالتشغيل."));
   const jump = (n: number) => {
     const v = ref.current;
-    if (v)
+    if (v) {
       v.currentTime = Math.max(
         0,
         Math.min(v.duration || Infinity, v.currentTime + n),
       );
+      sync.seek(v.currentTime);
+    }
   };
   const toggle = () => {
+    if (locked) return hostOnly();
     const v = ref.current;
     if (v) {
       if (v.paused)
@@ -1135,7 +1147,13 @@ function Watch({ s, m, list }: any) {
     setSubName(file.name);
     if (ref.current)
       for (const tr of Array.from(ref.current.textTracks)) tr.mode = "disabled";
+    return valid;
   }
+  // A subtitle chosen by a controller is shown to everyone in the room.
+  const shareSub = async (file: File, encoding?: string) => {
+    const valid = await loadSub(file, encoding);
+    if (valid && partyRef.current?.controls) await partyRef.current.uploadSub(file.name, valid, (v) => { subKey.current = "upload:" + v; });
+  };
   const {ep,next,marks,subs}=React.useMemo(()=>{
     const ep=list.filter((x:Row)=>x.ep===m.ep&&x.season===m.season),
       firstNext=list.find((x:Row)=>x.season>m.season||(x.season===m.season&&x.ep>m.ep));
@@ -1186,7 +1204,8 @@ function Watch({ s, m, list }: any) {
       const remote=Number(m.pos)||0;
       const saved=pending?pending.pos:remote;
       const savedDuration=pending?pending.duration:Number(m.duration)||v.duration;
-      if(resumeAt.current>0 && resumeAt.current<v.duration){v.currentTime=resumeAt.current;resumeAt.current=0;}
+      if(partyRef.current){resumeAt.current=0;sync.apply(true);}
+      else if(resumeAt.current>0 && resumeAt.current<v.duration){v.currentTime=resumeAt.current;resumeAt.current=0;}
       else if (at > 0 && at < v.duration) v.currentTime = at;
       else if (saved>0 && saved<v.duration && saved/savedDuration<0.96) v.currentTime=saved;
       lastSaved=v.currentTime;
@@ -1207,7 +1226,8 @@ function Watch({ s, m, list }: any) {
     v.onseeked = () => {if(attempted)persist(true);};
     v.onended = () => {
       persist(true);
-      if (next && me.profile.auto !== false) go(link(next));
+      if (partyRef.current) sync.ended();
+      else if (next && me.profile.auto !== false) go(link(next));
     };
     window.addEventListener("pagehide", persistOnExit);
     document.addEventListener("visibilitychange",persistOnHide);
@@ -1371,6 +1391,7 @@ function Watch({ s, m, list }: any) {
   };
   const hidden = playing && !visible && !menu;
   const seekBy = (n: number) => {
+    if (locked) return hostOnly();
     jump(n);
     message((n > 0 ? "+" : "−") + Math.abs(n) + "s");
     wake();
@@ -1400,7 +1421,7 @@ function Watch({ s, m, list }: any) {
       return;
     }
     tapTimer.current = window.setTimeout(() => {
-      toggle();
+      if (!locked) toggle();
       wake();
     }, 315);
   };
@@ -1503,8 +1524,67 @@ function Watch({ s, m, list }: any) {
     const i = subs.findIndex(
       (x: Row) => me.profile.sub && (x.version===me.profile.sub||x.name.includes(me.profile.sub)),
     );
+    // Followers take the host's choice; a new room starts from the host's own.
+    // The host also picks the preferred file again for each newly chosen episode.
+    if (party && (!party.isHost || party.view?.sub)) return;
     if (i >= 0) serverSub(subs[i], i,false);
+    if (!party) return;
+    const chosen = i >= 0 ? { sub: { type: "server", value: subs[i].id }, subOn: true } : {};
+    if (i >= 0) subKey.current = "server:" + subs[i].id;
+    party.publish(party.view ? chosen : { font, color, position, offset, subOn: true, quality: String(me.profile.quality || ""), audio: String(me.profile.audio || ""), ...chosen });
   }, []);
+  const sync = usePartySync(ref, partyRef);
+  // Apply the room's shared settings (from the host or another controller).
+  effect(() => {
+    const view = party?.view;
+    if (!view) return;
+    if (view.font) setFont(view.font);
+    if (view.color) setColor(view.color);
+    if (view.position) setPosition(view.position);
+    if (view.offset != null) setOffset(view.offset);
+    if (view.subOn != null) enable(view.subOn);
+    shakaRef.current?.setTextTrackVisibility(view.subOn !== false && view.sub?.type === "embedded");
+    if (view.quality != null && !party!.ownQuality && engine?.levels.length) {
+      const i = engine.levels.findIndex((l) => String(l.height) === view.quality);
+      if (engine.currentLevel !== i) { engine.currentLevel = i; setLevel(i); }
+    }
+    if (view.audio) {
+      const native = Array.from((ref.current as any)?.audioTracks || []) as any[];
+      const langs: any[] = (engine as any)?.audioTracks?.map((x: any) => x.lang || x.name) || (engine as any)?.audioLanguages || [];
+      const i = langs.length ? langs.indexOf(view.audio) : native.findIndex((x) => x.language === view.audio);
+      if (i >= 0) {
+        if (langs.length) { if (engine!.audioTrack !== i) engine!.audioTrack = i; }
+        else native.forEach((track, n) => (track.enabled = n === i));
+        setAudio(i);
+      }
+    }
+    const want = view.sub ? view.sub.type + ":" + view.sub.value : "";
+    if (!want || want === subKey.current) return;
+    const clear = () => { subController.current?.abort(); busy(false); setCues([]); setSubName(""); subFile.current = null; };
+    const track = view.sub!.type === "embedded" ? embedded.find((x: any) => (x.language || x.label) === view.sub!.value) : null;
+    if (view.sub!.type === "embedded" && !track) return; // the video is still loading
+    subKey.current = want;
+    if (view.sub!.type === "off") { clear(); shakaRef.current?.setTextTrackVisibility(false); setEmbeddedId(-1); }
+    else if (track) {
+      clear();
+      shakaRef.current.selectTextTrack(track);
+      shakaRef.current.setTextTrackVisibility(view.subOn !== false);
+      setEmbeddedId(track.id);
+    } else if (view.sub!.type === "server") {
+      const i = subs.findIndex((x: Row) => x.id === view.sub!.value);
+      if (i >= 0) void serverSub(subs[i], i, false);
+    } else {
+      void party!.fetchSub().then((shared) => {
+        if (subKey.current !== want) return;
+        subController.current?.abort();
+        shakaRef.current?.setTextTrackVisibility(false);
+        setEmbeddedId(-1);
+        subFile.current = null;
+        setCues(shared.cues);
+        setSubName(shared.name);
+      }).catch(() => { if (subKey.current === want) { subKey.current = ""; message(error); } });
+    }
+  }, [party?.view, party?.ownQuality, engine, embedded, tracks, nativeTracks]);
   const updateMenu = (key: string) => {
     setMenu(menu === key ? "" : key);
     wake();
@@ -1561,7 +1641,31 @@ function Watch({ s, m, list }: any) {
       role="group"
       aria-label={t("تنظیمات پخش", "Playback settings", "إعدادات التشغيل")}
     >
-      {menu === "main" ? (
+      {locked ? (
+        <div className="party-locked">
+          <strong>{t("تنظیمات را میزبان کنترل می‌کند", "Settings follow the host", "الإعدادات يتحكم بها المضيف")}</strong>
+          <p>{t("زیرنویس، کیفیت، صدا و سرعت برای همه یکسان است.", "Subtitles, quality, audio and speed are shared.", "الترجمة والجودة والصوت والسرعة مشتركة.")}</p>
+          <label className="party-check">
+            <input type="checkbox" checked={party!.ownQuality} onChange={(e) => party!.setOwnQuality(e.target.checked)} />
+            {t("اینترنتم ضعیف است؛ کیفیت را خودم انتخاب می‌کنم", "Slow connection: let me pick quality", "اتصالي ضعيف: أختار الجودة بنفسي")}
+          </label>
+          {party!.ownQuality && (
+            <>
+              {!!engine?.levels.length &&
+                [-1, ...engine.levels.map((_, i) => i)].map((i) => (
+                  <button key={i} aria-pressed={level === i} onClick={() => { engine.currentLevel = i; setLevel(i); }}>
+                    {i < 0 ? autoLabel : engine.levels[i].height + "p"}
+                  </button>
+                ))}
+              {ep.length > 1 && ep.map((x: Row, i: number) => (
+                <button key={x.id} aria-pressed={x === m} onClick={() => party!.chooseLocal(x.id)}>
+                  {versionLabel(x, i, ep.length)}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      ) : menu === "main" ? (
         <>
           {row("quality", qualityLabel, quality, "quality")}
           {row("audio", audioLabel, languages[audio] || sourceLabel, "volume")}
@@ -1597,7 +1701,9 @@ function Watch({ s, m, list }: any) {
                   aria-pressed={rate === x}
                   onClick={() => {
                     ref.current!.playbackRate = x;
-                    setRate(x);prefer("speed",String(x));
+                    setRate(x);
+                    if (party) party.send({ t: "rate", rate: x, media: m.id });
+                    else prefer("speed",String(x));
                     updateMenu(menu);
                   }}
                 >
@@ -1616,6 +1722,7 @@ function Watch({ s, m, list }: any) {
                     onClick={() => {
                       engine.currentLevel = i;
                       setLevel(i);prefer("quality",i<0?"":String(engine.levels[i].height));
+                      party?.publish({ quality: i < 0 ? "" : String(engine.levels[i].height) });
                       updateMenu(menu);
                     }}
                   >
@@ -1629,7 +1736,11 @@ function Watch({ s, m, list }: any) {
                     aria-current={x === m ? "true" : undefined}
                     href={link(x)}
                     onClick={(e) => {
-                      if (x === m) {
+                      if (party) {
+                        e.preventDefault();
+                        if (x !== m) party.send({ t: "version", id: x.id });
+                        updateMenu(menu);
+                      } else if (x === m) {
                         e.preventDefault();
                         updateMenu(menu);
                       } else {
@@ -1658,7 +1769,9 @@ function Watch({ s, m, list }: any) {
                       for (let j = 0; j < a.length; j++) a[j].enabled = i === j;
                     }
                     setAudio(i);
-                    prefer("audio",(engine as any)?.audioTracks?.[i]?.lang || (engine as any)?.audioLanguages?.[i] || (ref.current as any)?.audioTracks?.[i]?.language || name);
+                    const chosen = (engine as any)?.audioTracks?.[i]?.lang || (engine as any)?.audioLanguages?.[i] || (ref.current as any)?.audioTracks?.[i]?.language || name;
+                    prefer("audio", chosen);
+                    party?.publish({ audio: String(chosen) });
                     updateMenu(menu);
                   }}
                 >
@@ -1682,6 +1795,9 @@ function Watch({ s, m, list }: any) {
                   if (!player) return;
                   subController.current?.abort();if(embeddedId===track.id)prefer("sub","");
                   setCues([]); setSubName(""); subFile.current = null;
+                  const shared = embeddedId === track.id ? { type: "off", value: "" } : { type: "embedded", value: String(track.language || track.label) };
+                  subKey.current = shared.type + ":" + shared.value;
+                  party?.publish({ sub: shared, subOn: true });
                   if (embeddedId === track.id) { player.setTextTrackVisibility(false); setEmbeddedId(-1); }
                   else { prefer("sub","embedded:"+track.language);player.selectTextTrack(track); player.setTextTrackVisibility(true); setEmbeddedId(track.id); }
                 }}>{track.label || track.language || subLabel} · MKV</button>
@@ -1690,7 +1806,11 @@ function Watch({ s, m, list }: any) {
                 <button
                   key={x.id}
                   disabled={remote}
-                  onClick={() => serverSub(x, i)}
+                  onClick={() => {
+                    subKey.current = "server:" + x.id;
+                    party?.publish({ sub: { type: "server", value: x.id }, subOn: true });
+                    void serverSub(x, i);
+                  }}
                 >
                   {subLabel} {i + 1} ·{" "}
                   <bdi>
@@ -1714,14 +1834,14 @@ function Watch({ s, m, list }: any) {
                   onChange={(e) => {
                     const f = e.currentTarget.files?.[0];
                     e.currentTarget.value = "";
-                    if (f) loadSub(f).catch(() => message(error));
+                    if (f) shareSub(f).catch(() => message(error));
                   }}
                 />
               </label>
               {subName && (
                 <div className="setting">
                   <bdi>{subName}</bdi>
-                  <button onClick={() => {enable(!subActive);prefer("sub",subActive?"":String(subs.find((_:Row,i:number)=>subName.endsWith(" "+(i+1)+".vtt"))?.version||""));}}>
+                  <button onClick={() => {enable(!subActive);party?.publish({subOn:!subActive});shakaRef.current?.setTextTrackVisibility(!subActive&&embeddedId>=0);prefer("sub",subActive?"":String(subs.find((_:Row,i:number)=>subName.endsWith(" "+(i+1)+".vtt"))?.version||""));}}>
                     {subActive
                       ? t("خاموش کردن", "Disable", "إيقاف")
                       : t("فعال کردن", "Enable", "تشغيل")}
@@ -1736,7 +1856,7 @@ function Watch({ s, m, list }: any) {
                     const enc = e.target.value;
                     setSubEncoding(enc);
                     if (subFile.current)
-                      loadSub(subFile.current, enc).catch(() => message(error));
+                      shareSub(subFile.current, enc).catch(() => message(error));
                   }}
                 >
                   <option value="auto">{autoLabel}</option>
@@ -1758,19 +1878,19 @@ function Watch({ s, m, list }: any) {
                 <div className="step" dir="ltr">
                   <button
                     aria-label={t("کاهش تأخیر", "Earlier", "تقديم")}
-                    onClick={() => setOffset((x) => x - 0.25)}
+                    onClick={() => {setOffset(offset - 0.25);party?.publish({offset:offset - 0.25});}}
                   >
                     −
                   </button>
                   <button
                     aria-label={t("بازنشانی زمان", "Reset", "إعادة التعيين")}
-                    onClick={() => setOffset(0)}
+                    onClick={() => {setOffset(0);party?.publish({offset:0});}}
                   >
                     {offset.toFixed(2)}s
                   </button>
                   <button
                     aria-label={t("افزایش تأخیر", "Later", "تأخير")}
-                    onClick={() => setOffset((x) => x + 0.25)}
+                    onClick={() => {setOffset(offset + 0.25);party?.publish({offset:offset + 0.25});}}
                   >
                     +
                   </button>
@@ -1784,7 +1904,7 @@ function Watch({ s, m, list }: any) {
                   min="12"
                   max="46"
                   value={font}
-                  onChange={(e) => setFont(+e.target.value)}
+                  onChange={(e) => {setFont(+e.target.value);party?.publish({font:+e.target.value});}}
                 />
               </label>
               <div className="setting">
@@ -1796,14 +1916,14 @@ function Watch({ s, m, list }: any) {
                       aria-label={c}
                       aria-pressed={color === c}
                       style={{ background: c }}
-                      onClick={() => setColor(c)}
+                      onClick={() => {setColor(c);party?.publish({color:c});}}
                     />
                   ))}
                   <input
                     aria-label={t("رنگ دلخواه", "Custom color", "لون مخصص")}
                     type="color"
                     value={color}
-                    onChange={(e) => setColor(e.target.value)}
+                    onChange={(e) => {setColor(e.target.value);party?.publish({color:e.target.value});}}
                   />
                 </div>
               </div>
@@ -1815,7 +1935,7 @@ function Watch({ s, m, list }: any) {
                   min="3"
                   max="75"
                   value={position}
-                  onChange={(e) => setPosition(+e.target.value)}
+                  onChange={(e) => {setPosition(+e.target.value);party?.publish({position:+e.target.value});}}
                 />
               </label>
               <div
@@ -1865,7 +1985,7 @@ function Watch({ s, m, list }: any) {
           <video
             ref={ref}
             playsInline
-            autoPlay
+            autoPlay={!party}
             preload="metadata"
             poster={s.banner || s.cover || undefined}
             onError={() => fail(true)}
@@ -1918,6 +2038,13 @@ function Watch({ s, m, list }: any) {
               {feedback}
             </div>
           )}
+          {sync.blocked && (
+            <button className="party-unmute" dir={direction} onClick={() => sync.unblock()}>
+              <PlayerIcon name="play" />
+              {t("برای همراه شدن با اتاق لمس کن", "Tap to join playback", "اضغط للانضمام")}
+            </button>
+          )}
+          {party?.overlay}
           <div className="tools">
             {airplay &&
               control("cast", "AirPlay", () =>
@@ -1938,6 +2065,7 @@ function Watch({ s, m, list }: any) {
               max={duration || 1}
               step=".1"
               value={time}
+              disabled={locked}
               dir="ltr"
               style={
                 {
@@ -1947,6 +2075,7 @@ function Watch({ s, m, list }: any) {
               onChange={(e) => {
                 ref.current!.currentTime = +e.target.value;
                 seek(+e.target.value);
+                sync.seek(+e.target.value);
                 wake();
               }}
             />
@@ -2020,16 +2149,21 @@ function Watch({ s, m, list }: any) {
               )}
             </div>
           </div>
-          {marks && time >= marks.start && time < marks.stop && (
+          {!locked && marks && time >= marks.start && time < marks.stop && (
             <button
               dir={direction}
               className="skip"
-              onClick={() => (ref.current!.currentTime = marks.stop)}
+              onClick={() => {ref.current!.currentTime = marks.stop;sync.seek(marks.stop);}}
             >
               {t("رد کردن تیتراژ", "Skip intro", "تخطي المقدمة")}
             </button>
           )}
-          {next && !!marks?.ending && time >= marks.ending && (
+          {party?.isHost && next && !!marks?.ending && time >= marks.ending && (
+            <button dir={direction} className="skip" onClick={() => party.send({ t: "media", id: next.id })}>
+              {t("قسمت بعدی برای همه", "Next episode for all", "الحلقة التالية للجميع")}
+            </button>
+          )}
+          {!party && next && !!marks?.ending && time >= marks.ending && (
             <a className="skip" href={link(next)}>
               {t("قسمت بعدی", "Next episode", "الحلقة التالية")}
             </a>
@@ -2050,7 +2184,7 @@ function Watch({ s, m, list }: any) {
         <span>
           {seasonLabel} {m.season} · {epLabel} {m.ep}
         </span>
-        {next && (
+        {!party && next && (
           <a href={link(next)}>
             {t("قسمت بعدی", "Next episode", "الحلقة التالية")}{" "}
             <AccountIcon name="chevron" />
@@ -2059,6 +2193,7 @@ function Watch({ s, m, list }: any) {
       </div>
     </>
   );
+  if (party) return player;
   return (
     <Show
       {...{ s, list, m, player, toggle, playing }}
@@ -2642,6 +2777,16 @@ function Show({
                 <PlayerIcon name="download" />
               </button>
             )}
+            {first && (
+              <a
+                className="party-start"
+                href={"/party?show=" + encodeURIComponent(s.id) + "&media=" + encodeURIComponent(first.id)}
+                title={t("تماشای گروهی", "Watch together", "مشاهدة جماعية")}
+              >
+                <AccountIcon name="party" />
+                <span>{t("تماشای گروهی", "Watch together", "مشاهدة جماعية")}</span>
+              </a>
+            )}
             <button
               aria-label={t("اشتراک‌گذاری", "Share", "مشاركة")}
               title={t("اشتراک‌گذاری", "Share", "مشاركة")}
@@ -2698,6 +2843,15 @@ function Show({
     </section>
   );
 }
+// Inside Telegram, invitations open the Mini App directly in the room.
+async function telegramShare(roomId: string, text: string) {
+  if (!miniContext() || !currentTelegram()?.openTelegramLink) return false;
+  const cfg = await telegramApi("telegram/config");
+  const base = botLink(cfg.username);
+  if (!base) return false;
+  currentTelegram().openTelegramLink("https://t.me/share/url?url=" + encodeURIComponent(base + "=party_" + roomId) + "&text=" + encodeURIComponent(text));
+  return true;
+}
 function Details() {
   const [s] = useLoad("show?id=" + encodeURIComponent(id));
   usePageReady(!!s);
@@ -2708,6 +2862,7 @@ function Details() {
 }
 function AccountIcon({ name }: { name: string }) {
   const paths: Record<string, string> = {
+    party: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 3.5a4 4 0 0 1 0 7M18 14.3a5 5 0 0 1 4 4.9V21",
     bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
     home: "M3 10 12 3l9 7v11h-6v-7H9v7H3Z",
     search: "M21 21l-6-6 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
@@ -4052,6 +4207,8 @@ function Header({ catalog }: { catalog?: CatalogSearch }) {
       ? "/browse?saved=1"
       : ["watch", "anime"].includes(page)
         ? "/"
+        : page === "party"
+        ? "/party"
         : location.pathname;
   const search = t("جست‌وجو", "Explore", "بحث"),
     account = t("حساب من", "Account", "حسابي"),
@@ -4067,6 +4224,7 @@ function Header({ catalog }: { catalog?: CatalogSearch }) {
           ["/browse", search, "search"],
           ["/browse?saved=1", t("فهرست من", "My list", "قائمتي"), "bookmark"],
           ["/history", t("تاریخچه", "History", "السجل"), "history"],
+          ["/party", t("گروهی", "Party", "جماعي"), "party"],
           ["/account", account, "user"],
         ].map(([url, label, icon]) => (
           <a
@@ -4514,7 +4672,7 @@ function App() {
   }catch{}
   const needsAccount =
     me.guest &&
-    (["account", "history", "alerts"].includes(page) ||
+    (["account", "history", "alerts", "party"].includes(page) ||
       (page === "browse" && params.has("saved")));
   if (page === "browse" && !needsAccount) return <Catalog />;
   return (
@@ -4525,6 +4683,11 @@ function App() {
         <Account />
       ) : page === "alerts" || page === "history" ? (
         <History alerts={page === "alerts"} />
+      ) : page === "party" ? (
+        <PartyPage
+          id={id || ""}
+          kit={{ api, t, lang, Watch, unpack, toast, go, usePageReady, Loading, Icon: PlayerIcon, telegramShare }}
+        />
       ) : ["anime", "watch"].includes(page) ? (
         <Details />
       ) : (

@@ -73,15 +73,17 @@ export function miniStartPath(param="",query=location.search){
   const q=new URLSearchParams(query),show=q.get("show")||"";
   if(allowed(show))return "/anime/"+show;
   if(param.startsWith("show_")&&allowed(param.slice(5)))return "/anime/"+param.slice(5);
+  // Watch-party invitations carry only the unguessable room identifier.
+  if(/^party_[A-Za-z0-9_-]{22}$/.test(param))return "/party/"+param.slice(6);
   return "/";
 }
 export function rememberMiniPath(path:string){
-  if(path==="/" || /^\/anime\/[a-zA-Z0-9-]{1,80}$/.test(path) || /^\/watch\/[a-zA-Z0-9-]{1,80}\/[a-zA-Z0-9-]{1,80}$/.test(path))save("okima-mini-target",path);
+  if(path==="/" || /^\/party\/[A-Za-z0-9_-]{22}$/.test(path) || /^\/anime\/[a-zA-Z0-9-]{1,80}$/.test(path) || /^\/watch\/[a-zA-Z0-9-]{1,80}\/[a-zA-Z0-9-]{1,80}$/.test(path))save("okima-mini-target",path);
 }
 export function takeMiniPath(){
   const path=read("okima-mini-target");
   save("okima-mini-target","");
-  return /^\/(?:anime\/[a-zA-Z0-9-]{1,80}|watch\/[a-zA-Z0-9-]{1,80}\/[a-zA-Z0-9-]{1,80})$/.test(path)?path:"/";
+  return /^\/(?:party\/[A-Za-z0-9_-]{22}|anime\/[a-zA-Z0-9-]{1,80}|watch\/[a-zA-Z0-9-]{1,80}\/[a-zA-Z0-9-]{1,80})$/.test(path)?path:"/";
 }
 export async function miniLogout(){
   markMiniSignedOut();

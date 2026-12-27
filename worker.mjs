@@ -6,6 +6,8 @@ import { telegramLogin, telegramConfig, telegramWebhook, clearTelegramCookie, en
 import { genreIndex, discover } from "./discovery.mjs";
 import { ownerAction, isOwner } from "./admin-auth.mjs";
 import { art } from "./anime.mjs";
+import { partyRoute, closeRoomsOf, cleanupParties } from "./party.mjs";
+export { WatchRoom } from "./party.mjs";
 import { searchMetadata, searchDetails } from "./metadata-search.mjs";
 const cookie = (name, value, age) =>
   "__Host-" +
@@ -186,7 +188,7 @@ async function route(req, env) {
   const destination = value => {
     try {
       const u=new URL(value||"/",env.ORIGIN);
-      if(u.origin===env.ORIGIN && /^\/(?:browse|account|alerts|history|anime\/[\w-]+|watch\/[\w-]+\/[\w-]+)?$/.test(u.pathname))
+      if(u.origin===env.ORIGIN && /^\/(?:browse|account|alerts|history|party(?:\/[\w-]+)?|anime\/[\w-]+|watch\/[\w-]+\/[\w-]+)?$/.test(u.pathname))
         return u.pathname+u.search;
     } catch {}
     return "/";
@@ -366,6 +368,8 @@ async function route(req, env) {
   )
     return json({}, 429);
 
+  // Watch parties need a real account: kicking and chat names depend on it.
+  if (p.startsWith("/api/party/")) return user ? partyRoute(req, env, db, user.id, key, p) : json({}, 401);
   if (p === "/api/telegram/pair-code" && post) return createPairCode(req,env,db,user);
   if (p === "/api/telegram/notifications" && post) return toggleTelegramNotifications(req,env,db,user);
   if (p === "/api/avatar" || p === "/api/profile-cover") {
@@ -462,6 +466,7 @@ async function route(req, env) {
       return json({}, 400);
     if (b.action === "remove" || b.action === "logoutAll") {
       if (b.action === "remove") await ensureStats(db);
+      if (b.action === "remove") await closeRoomsOf(env, db, uid);
       await db.run(
         "DELETE FROM devices WHERE k IN (SELECT key FROM sessions WHERE member=?)",
         uid,
@@ -848,6 +853,7 @@ async function route(req, env) {
           db.stmt("DELETE FROM sessions WHERE member=?", id)
         ] : []),
       ]);
+      if (b.blocked) await closeRoomsOf(env, db, id);
       return ok();
     }
     if (p === "/api/admin/delete-show") {
@@ -1031,6 +1037,7 @@ export default {
       db.stmt("DELETE FROM admin_sessions WHERE expires<?", now()),
       db.stmt("DELETE FROM audit WHERE stamp<?", now() - 90 * 86400000),
     ]);
+    await cleanupParties(db);
     // Existing cron also delivers optional favorites notifications; independent
     // of Drive sync and limited to a small batch to respect Worker quotas.
     if (env.TELEGRAM_BOT_TOKEN) {

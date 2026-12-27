@@ -46,3 +46,5 @@ CREATE TABLE IF NOT EXISTS dir_scan(id TEXT PRIMARY KEY,root TEXT,stamp INTEGER)
 CREATE INDEX IF NOT EXISTS dir_scan_root ON dir_scan(root,stamp);
 DELETE FROM seen WHERE NOT EXISTS(SELECT 1 FROM media WHERE media.id=seen.media);
 DELETE FROM downloads WHERE NOT EXISTS(SELECT 1 FROM media WHERE media.id=downloads.media);
+-- Open watch-party links. The room itself lives in the WatchRoom Durable Object.
+CREATE TABLE IF NOT EXISTS watch_rooms(id TEXT PRIMARY KEY, host TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);

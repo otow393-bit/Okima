@@ -6,5 +6,7 @@
  "assets":{"directory":"./dist","binding":"ASSETS","not_found_handling":"single-page-application","run_worker_first":["/api/*"]},
  "vars":{"MEMBERS_ONLY":"on","AUTO_PUBLISH":"off","AUTO_IMPORT":"off","SYNC_BUDGET":"45","ORIGIN":"https://okima.YOUR-SUBDOMAIN.workers.dev","FOLDER_ID":"YOUR_DRIVE_FOLDER_ID"},
  "ai":{"binding":"AI"},
+ "durable_objects":{"bindings":[{"name":"ROOMS","class_name":"WatchRoom"}]},
+ "migrations":[{"tag":"v1-watch-party","new_sqlite_classes":["WatchRoom"]}],
  "d1_databases":[{"binding":"DB","database_name":"okima","database_id":"00000000-0000-0000-0000-000000000000"}]
 }
