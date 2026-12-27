@@ -1,0 +1,2760 @@
+diff --git a/WATCH-PARTY.fa.md b/WATCH-PARTY.fa.md
+new file mode 100644
+index 0000000..4817fc5
+--- /dev/null
++++ b/WATCH-PARTY.fa.md
+@@ -0,0 +1,53 @@
++# تماشای گروهی اوکیما
++
++## امکانات
++
++- ساخت اتاق از دکمهٔ «تماشای گروهی» در صفحهٔ هر انیمه و قسمت، یا از منوی «گروهی». فقط قسمت‌های منتشرشدهٔ خود سایت قابل انتخاب‌اند.
++- هر اتاق لینک تصادفی و اختصاصی دارد. دعوت‌شده اول صفحهٔ دعوت را می‌بیند و با «قبول دعوت» وارد می‌شود.
++- پخش، مکث، جابه‌جایی و سرعت برای همه یکسان است. زیرنویس (سرور، داخل MKV یا فایل آپلودی)، هماهنگی، اندازه، رنگ و جای زیرنویس، کیفیت و زبان صدا هم همین‌طور.
++- چت زنده و واکنش‌ها مخصوص همان اتاق.
++- پایان قسمت: «پخش بعدی»، جست‌وجوی انیمه یا قسمت دیگر، یا بستن اتاق.
++- اخراج با یک کلیک (و امکان اجازهٔ دوباره)، قفل اتاق، بستن چت، حذف پیام، و اجازهٔ کنترل پخش به همه.
++- با بستن اتاق لینک منقضی می‌شود.
++
++## قوانین اتاق
++
++| مورد | مقدار |
++| --- | --- |
++| عمر لینک | حداکثر ۲۴ ساعت |
++| اتاق خالی | بعد از ۲ ساعت بسته می‌شود |
++| ظرفیت | ۵۰ نفر |
++| اتاق باز هر کاربر | یکی؛ ساخت اتاق جدید لینک قبلی را باطل می‌کند |
++| تاریخچهٔ چت | ۱۰۰ پیام آخر؛ با بستن اتاق پاک می‌شود |
++| حساب | ساخت و ورود به اتاق نیاز به ورود و (اگر فعال است) تأیید عضویت دارد |
++
++این مقادیر در `LIMITS` بالای `party.mjs` قابل تغییرند.
++
++موارد شخصی که همگام **نمی‌شوند**: بلندی صدا، تمام‌صفحه، تصویر در تصویر. عضوی که اینترنت ضعیف دارد می‌تواند از منوی تنظیمات فقط کیفیت خودش را جدا انتخاب کند.
++
++## نصب
++
++1. فایل‌ها را روی ریشهٔ مخزن کپی کن (پوشهٔ `tests` را هم نگه دار).
++2. **مقادیر خودت را در `wrangler.jsonc` حفظ کن.** اگر این فایل را تغییر داده‌ای، آن را جایگزین نکن و فقط این دو خط را اضافه کن:
++
++```json
++"durable_objects":{"bindings":[{"name":"ROOMS","class_name":"WatchRoom"}]},
++"migrations":[{"tag":"v1-watch-party","new_sqlite_classes":["WatchRoom"]}],
++```
++
++3. اجرای `npm ci` و `npm run build`، سپس commit و push. اتصال Git کلادفلر با `npx wrangler deploy` منتشر می‌کند و Durable Object خودش ساخته می‌شود.
++
++- جدول `watch_rooms` با اولین اتاق خودکار ساخته می‌شود. اجرای دستی SQL لازم نیست.
++- Durable Object با ذخیره‌سازی SQLite در پلن رایگان Workers هم قابل استفاده است، با سقف روزانهٔ همان پلن.
++- اولین انتشارِ دارای migration باید با `wrangler deploy` روی شاخهٔ اصلی باشد، نه پیش‌نمایش (`versions upload`).
++
++## تست
++
++```sh
++npm run build
++node --test tests/party.test.mjs tests/party-browser.test.mjs
++```
++
++`party.test.mjs` سرور اتاق را روی runtime واقعی Workers آزمایش می‌کند. `party-browser.test.mjs` سه مرورگر واقعی را هم‌زمان اجرا می‌کند و فقط Google Drive در آن شبیه‌سازی شده است.
++
++`npm run demo` محیط Durable Object ندارد، پس تماشای گروهی در آن غیرفعال است.
+diff --git a/main.tsx b/main.tsx
+index 3d47f6e..1fcf905 100644
+--- a/main.tsx
++++ b/main.tsx
+@@ -10,6 +10,8 @@ import { loadShaka } from "./shaka-loader";
+ import "./style.css";
+ import "./telegram.css";
+ import "./performance.css";
++import "./party.css";
++import PartyPage, { usePartySync, type PartyLink } from "./party.tsx";
+ import { installPageLoader, pageContentReady, setPageLoaderLanguage, assignPage, replacePage, reloadPage } from "./page-loader";
+ import { requestJSON, RequestFailure, recoverable } from "./network.mjs";
+ import { miniContext, miniSignedOut, clearMiniSignedOut, activateMini, currentTelegram, miniStartPath, rememberMiniPath, takeMiniPath, miniLogout, botLink } from "./telegram-client";
+@@ -987,7 +989,12 @@ function decodeSubtitle(buffer: ArrayBuffer, encoding = "auto"): string {
+   } catch {}
+   return new TextDecoder("windows-1256").decode(b);
+ }
+-function Watch({ s, m, list }: any) {
++function Watch({ s, m, list, party }: { s: Row; m: Row; list: Row[]; party?: PartyLink }) {
++  // In a watch party the shared settings belong to the room, not to this device.
++  const locked = !!party && !party.controls;
++  const partyRef = useRef(party);
++  partyRef.current = party;
++  const subKey = useRef("");
+   const prefKey="okima:player:"+(me.historyKey||"guest");
+   const [prefs]=state<Row>(()=>{try{const v=JSON.parse(stored(prefKey));return v&&typeof v==="object"?v:{};}catch{return {};}});
+   const subController=useRef<AbortController|null>(null);
+@@ -1013,27 +1020,32 @@ function Watch({ s, m, list }: any) {
+     [duration, setDuration] = state(0),
+     [playing, setPlaying] = state(false),
+     [cues, setCues] = state<{ start: number; end: number; text: string }[]>([]),
+-    [offset, setOffset] = state(()=>Number(stored(prefKey+":offset:"+m.id))||0),
++    [offset, setOffset] = state(()=>party ? Number(party.view?.offset)||0 : Number(stored(prefKey+":offset:"+m.id))||0),
+     [font, setFont] = state<number>(prefs.font||22),
+     [color, setColor] = state<string>(prefs.color||"#ffffff"),
+     [position, setPosition] = state<number>(prefs.position||12),
+     [subName, setSubName] = state(""),
+     [rate, setRate] = state(1),
+     [muted, setMuted] = state(false);
+-  effect(()=>{Object.assign(prefs,{font,color,position});storeValue(prefKey,JSON.stringify(prefs));},[font,color,position]);
++  effect(()=>{if(locked)return;Object.assign(prefs,{font,color,position});storeValue(prefKey,JSON.stringify(prefs));},[font,color,position]);
+   effect(()=>()=>subController.current?.abort(),[]);
+-  effect(()=>storeValue(prefKey+":offset:"+m.id,String(offset)),[offset,m.id]);
++  effect(()=>{if(!party)storeValue(prefKey+":offset:"+m.id,String(offset));},[offset,m.id]);
+   const stage = useRef<HTMLDivElement>(null),
+     tap = useRef({ at: 0, side: 0 });
++  const hostOnly = () =>
++    message(t("پخش را میزبان کنترل می‌کند.", "The host controls playback.", "المضيف يتحكم بالتشغيل."));
+   const jump = (n: number) => {
+     const v = ref.current;
+-    if (v)
++    if (v) {
+       v.currentTime = Math.max(
+         0,
+         Math.min(v.duration || Infinity, v.currentTime + n),
+       );
++      sync.seek(v.currentTime);
++    }
+   };
+   const toggle = () => {
++    if (locked) return hostOnly();
+     const v = ref.current;
+     if (v) {
+       if (v.paused)
+@@ -1135,7 +1147,13 @@ function Watch({ s, m, list }: any) {
+     setSubName(file.name);
+     if (ref.current)
+       for (const tr of Array.from(ref.current.textTracks)) tr.mode = "disabled";
++    return valid;
+   }
++  // A subtitle chosen by a controller is shown to everyone in the room.
++  const shareSub = async (file: File, encoding?: string) => {
++    const valid = await loadSub(file, encoding);
++    if (valid && partyRef.current?.controls) await partyRef.current.uploadSub(file.name, valid, (v) => { subKey.current = "upload:" + v; });
++  };
+   const {ep,next,marks,subs}=React.useMemo(()=>{
+     const ep=list.filter((x:Row)=>x.ep===m.ep&&x.season===m.season),
+       firstNext=list.find((x:Row)=>x.season>m.season||(x.season===m.season&&x.ep>m.ep));
+@@ -1186,7 +1204,8 @@ function Watch({ s, m, list }: any) {
+       const remote=Number(m.pos)||0;
+       const saved=pending?pending.pos:remote;
+       const savedDuration=pending?pending.duration:Number(m.duration)||v.duration;
+-      if(resumeAt.current>0 && resumeAt.current<v.duration){v.currentTime=resumeAt.current;resumeAt.current=0;}
++      if(partyRef.current){resumeAt.current=0;sync.apply(true);}
++      else if(resumeAt.current>0 && resumeAt.current<v.duration){v.currentTime=resumeAt.current;resumeAt.current=0;}
+       else if (at > 0 && at < v.duration) v.currentTime = at;
+       else if (saved>0 && saved<v.duration && saved/savedDuration<0.96) v.currentTime=saved;
+       lastSaved=v.currentTime;
+@@ -1207,7 +1226,8 @@ function Watch({ s, m, list }: any) {
+     v.onseeked = () => {if(attempted)persist(true);};
+     v.onended = () => {
+       persist(true);
+-      if (next && me.profile.auto !== false) go(link(next));
++      if (partyRef.current) sync.ended();
++      else if (next && me.profile.auto !== false) go(link(next));
+     };
+     window.addEventListener("pagehide", persistOnExit);
+     document.addEventListener("visibilitychange",persistOnHide);
+@@ -1371,6 +1391,7 @@ function Watch({ s, m, list }: any) {
+   };
+   const hidden = playing && !visible && !menu;
+   const seekBy = (n: number) => {
++    if (locked) return hostOnly();
+     jump(n);
+     message((n > 0 ? "+" : "−") + Math.abs(n) + "s");
+     wake();
+@@ -1400,7 +1421,7 @@ function Watch({ s, m, list }: any) {
+       return;
+     }
+     tapTimer.current = window.setTimeout(() => {
+-      toggle();
++      if (!locked) toggle();
+       wake();
+     }, 315);
+   };
+@@ -1503,8 +1524,67 @@ function Watch({ s, m, list }: any) {
+     const i = subs.findIndex(
+       (x: Row) => me.profile.sub && (x.version===me.profile.sub||x.name.includes(me.profile.sub)),
+     );
++    // Followers take the host's choice; a new room starts from the host's own.
++    // The host also picks the preferred file again for each newly chosen episode.
++    if (party && (!party.isHost || party.view?.sub)) return;
+     if (i >= 0) serverSub(subs[i], i,false);
++    if (!party) return;
++    const chosen = i >= 0 ? { sub: { type: "server", value: subs[i].id }, subOn: true } : {};
++    if (i >= 0) subKey.current = "server:" + subs[i].id;
++    party.publish(party.view ? chosen : { font, color, position, offset, subOn: true, quality: String(me.profile.quality || ""), audio: String(me.profile.audio || ""), ...chosen });
+   }, []);
++  const sync = usePartySync(ref, partyRef);
++  // Apply the room's shared settings (from the host or another controller).
++  effect(() => {
++    const view = party?.view;
++    if (!view) return;
++    if (view.font) setFont(view.font);
++    if (view.color) setColor(view.color);
++    if (view.position) setPosition(view.position);
++    if (view.offset != null) setOffset(view.offset);
++    if (view.subOn != null) enable(view.subOn);
++    shakaRef.current?.setTextTrackVisibility(view.subOn !== false && view.sub?.type === "embedded");
++    if (view.quality != null && !party!.ownQuality && engine?.levels.length) {
++      const i = engine.levels.findIndex((l) => String(l.height) === view.quality);
++      if (engine.currentLevel !== i) { engine.currentLevel = i; setLevel(i); }
++    }
++    if (view.audio) {
++      const native = Array.from((ref.current as any)?.audioTracks || []) as any[];
++      const langs: any[] = (engine as any)?.audioTracks?.map((x: any) => x.lang || x.name) || (engine as any)?.audioLanguages || [];
++      const i = langs.length ? langs.indexOf(view.audio) : native.findIndex((x) => x.language === view.audio);
++      if (i >= 0) {
++        if (langs.length) { if (engine!.audioTrack !== i) engine!.audioTrack = i; }
++        else native.forEach((track, n) => (track.enabled = n === i));
++        setAudio(i);
++      }
++    }
++    const want = view.sub ? view.sub.type + ":" + view.sub.value : "";
++    if (!want || want === subKey.current) return;
++    const clear = () => { subController.current?.abort(); busy(false); setCues([]); setSubName(""); subFile.current = null; };
++    const track = view.sub!.type === "embedded" ? embedded.find((x: any) => (x.language || x.label) === view.sub!.value) : null;
++    if (view.sub!.type === "embedded" && !track) return; // the video is still loading
++    subKey.current = want;
++    if (view.sub!.type === "off") { clear(); shakaRef.current?.setTextTrackVisibility(false); setEmbeddedId(-1); }
++    else if (track) {
++      clear();
++      shakaRef.current.selectTextTrack(track);
++      shakaRef.current.setTextTrackVisibility(view.subOn !== false);
++      setEmbeddedId(track.id);
++    } else if (view.sub!.type === "server") {
++      const i = subs.findIndex((x: Row) => x.id === view.sub!.value);
++      if (i >= 0) void serverSub(subs[i], i, false);
++    } else {
++      void party!.fetchSub().then((shared) => {
++        if (subKey.current !== want) return;
++        subController.current?.abort();
++        shakaRef.current?.setTextTrackVisibility(false);
++        setEmbeddedId(-1);
++        subFile.current = null;
++        setCues(shared.cues);
++        setSubName(shared.name);
++      }).catch(() => { if (subKey.current === want) { subKey.current = ""; message(error); } });
++    }
++  }, [party?.view, party?.ownQuality, engine, embedded, tracks, nativeTracks]);
+   const updateMenu = (key: string) => {
+     setMenu(menu === key ? "" : key);
+     wake();
+@@ -1561,7 +1641,31 @@ function Watch({ s, m, list }: any) {
+       role="group"
+       aria-label={t("تنظیمات پخش", "Playback settings", "إعدادات التشغيل")}
+     >
+-      {menu === "main" ? (
++      {locked ? (
++        <div className="party-locked">
++          <strong>{t("تنظیمات را میزبان کنترل می‌کند", "Settings follow the host", "الإعدادات يتحكم بها المضيف")}</strong>
++          <p>{t("زیرنویس، کیفیت، صدا و سرعت برای همه یکسان است.", "Subtitles, quality, audio and speed are shared.", "الترجمة والجودة والصوت والسرعة مشتركة.")}</p>
++          <label className="party-check">
++            <input type="checkbox" checked={party!.ownQuality} onChange={(e) => party!.setOwnQuality(e.target.checked)} />
++            {t("اینترنتم ضعیف است؛ کیفیت را خودم انتخاب می‌کنم", "Slow connection: let me pick quality", "اتصالي ضعيف: أختار الجودة بنفسي")}
++          </label>
++          {party!.ownQuality && (
++            <>
++              {!!engine?.levels.length &&
++                [-1, ...engine.levels.map((_, i) => i)].map((i) => (
++                  <button key={i} aria-pressed={level === i} onClick={() => { engine.currentLevel = i; setLevel(i); }}>
++                    {i < 0 ? autoLabel : engine.levels[i].height + "p"}
++                  </button>
++                ))}
++              {ep.length > 1 && ep.map((x: Row, i: number) => (
++                <button key={x.id} aria-pressed={x === m} onClick={() => party!.chooseLocal(x.id)}>
++                  {versionLabel(x, i, ep.length)}
++                </button>
++              ))}
++            </>
++          )}
++        </div>
++      ) : menu === "main" ? (
+         <>
+           {row("quality", qualityLabel, quality, "quality")}
+           {row("audio", audioLabel, languages[audio] || sourceLabel, "volume")}
+@@ -1597,7 +1701,9 @@ function Watch({ s, m, list }: any) {
+                   aria-pressed={rate === x}
+                   onClick={() => {
+                     ref.current!.playbackRate = x;
+-                    setRate(x);prefer("speed",String(x));
++                    setRate(x);
++                    if (party) party.send({ t: "rate", rate: x, media: m.id });
++                    else prefer("speed",String(x));
+                     updateMenu(menu);
+                   }}
+                 >
+@@ -1616,6 +1722,7 @@ function Watch({ s, m, list }: any) {
+                     onClick={() => {
+                       engine.currentLevel = i;
+                       setLevel(i);prefer("quality",i<0?"":String(engine.levels[i].height));
++                      party?.publish({ quality: i < 0 ? "" : String(engine.levels[i].height) });
+                       updateMenu(menu);
+                     }}
+                   >
+@@ -1629,7 +1736,11 @@ function Watch({ s, m, list }: any) {
+                     aria-current={x === m ? "true" : undefined}
+                     href={link(x)}
+                     onClick={(e) => {
+-                      if (x === m) {
++                      if (party) {
++                        e.preventDefault();
++                        if (x !== m) party.send({ t: "version", id: x.id });
++                        updateMenu(menu);
++                      } else if (x === m) {
+                         e.preventDefault();
+                         updateMenu(menu);
+                       } else {
+@@ -1658,7 +1769,9 @@ function Watch({ s, m, list }: any) {
+                       for (let j = 0; j < a.length; j++) a[j].enabled = i === j;
+                     }
+                     setAudio(i);
+-                    prefer("audio",(engine as any)?.audioTracks?.[i]?.lang || (engine as any)?.audioLanguages?.[i] || (ref.current as any)?.audioTracks?.[i]?.language || name);
++                    const chosen = (engine as any)?.audioTracks?.[i]?.lang || (engine as any)?.audioLanguages?.[i] || (ref.current as any)?.audioTracks?.[i]?.language || name;
++                    prefer("audio", chosen);
++                    party?.publish({ audio: String(chosen) });
+                     updateMenu(menu);
+                   }}
+                 >
+@@ -1682,6 +1795,9 @@ function Watch({ s, m, list }: any) {
+                   if (!player) return;
+                   subController.current?.abort();if(embeddedId===track.id)prefer("sub","");
+                   setCues([]); setSubName(""); subFile.current = null;
++                  const shared = embeddedId === track.id ? { type: "off", value: "" } : { type: "embedded", value: String(track.language || track.label) };
++                  subKey.current = shared.type + ":" + shared.value;
++                  party?.publish({ sub: shared, subOn: true });
+                   if (embeddedId === track.id) { player.setTextTrackVisibility(false); setEmbeddedId(-1); }
+                   else { prefer("sub","embedded:"+track.language);player.selectTextTrack(track); player.setTextTrackVisibility(true); setEmbeddedId(track.id); }
+                 }}>{track.label || track.language || subLabel} · MKV</button>
+@@ -1690,7 +1806,11 @@ function Watch({ s, m, list }: any) {
+                 <button
+                   key={x.id}
+                   disabled={remote}
+-                  onClick={() => serverSub(x, i)}
++                  onClick={() => {
++                    subKey.current = "server:" + x.id;
++                    party?.publish({ sub: { type: "server", value: x.id }, subOn: true });
++                    void serverSub(x, i);
++                  }}
+                 >
+                   {subLabel} {i + 1} ·{" "}
+                   <bdi>
+@@ -1714,14 +1834,14 @@ function Watch({ s, m, list }: any) {
+                   onChange={(e) => {
+                     const f = e.currentTarget.files?.[0];
+                     e.currentTarget.value = "";
+-                    if (f) loadSub(f).catch(() => message(error));
++                    if (f) shareSub(f).catch(() => message(error));
+                   }}
+                 />
+               </label>
+               {subName && (
+                 <div className="setting">
+                   <bdi>{subName}</bdi>
+-                  <button onClick={() => {enable(!subActive);prefer("sub",subActive?"":String(subs.find((_:Row,i:number)=>subName.endsWith(" "+(i+1)+".vtt"))?.version||""));}}>
++                  <button onClick={() => {enable(!subActive);party?.publish({subOn:!subActive});shakaRef.current?.setTextTrackVisibility(!subActive&&embeddedId>=0);prefer("sub",subActive?"":String(subs.find((_:Row,i:number)=>subName.endsWith(" "+(i+1)+".vtt"))?.version||""));}}>
+                     {subActive
+                       ? t("خاموش کردن", "Disable", "إيقاف")
+                       : t("فعال کردن", "Enable", "تشغيل")}
+@@ -1736,7 +1856,7 @@ function Watch({ s, m, list }: any) {
+                     const enc = e.target.value;
+                     setSubEncoding(enc);
+                     if (subFile.current)
+-                      loadSub(subFile.current, enc).catch(() => message(error));
++                      shareSub(subFile.current, enc).catch(() => message(error));
+                   }}
+                 >
+                   <option value="auto">{autoLabel}</option>
+@@ -1758,19 +1878,19 @@ function Watch({ s, m, list }: any) {
+                 <div className="step" dir="ltr">
+                   <button
+                     aria-label={t("کاهش تأخیر", "Earlier", "تقديم")}
+-                    onClick={() => setOffset((x) => x - 0.25)}
++                    onClick={() => {setOffset(offset - 0.25);party?.publish({offset:offset - 0.25});}}
+                   >
+                     −
+                   </button>
+                   <button
+                     aria-label={t("بازنشانی زمان", "Reset", "إعادة التعيين")}
+-                    onClick={() => setOffset(0)}
++                    onClick={() => {setOffset(0);party?.publish({offset:0});}}
+                   >
+                     {offset.toFixed(2)}s
+                   </button>
+                   <button
+                     aria-label={t("افزایش تأخیر", "Later", "تأخير")}
+-                    onClick={() => setOffset((x) => x + 0.25)}
++                    onClick={() => {setOffset(offset + 0.25);party?.publish({offset:offset + 0.25});}}
+                   >
+                     +
+                   </button>
+@@ -1784,7 +1904,7 @@ function Watch({ s, m, list }: any) {
+                   min="12"
+                   max="46"
+                   value={font}
+-                  onChange={(e) => setFont(+e.target.value)}
++                  onChange={(e) => {setFont(+e.target.value);party?.publish({font:+e.target.value});}}
+                 />
+               </label>
+               <div className="setting">
+@@ -1796,14 +1916,14 @@ function Watch({ s, m, list }: any) {
+                       aria-label={c}
+                       aria-pressed={color === c}
+                       style={{ background: c }}
+-                      onClick={() => setColor(c)}
++                      onClick={() => {setColor(c);party?.publish({color:c});}}
+                     />
+                   ))}
+                   <input
+                     aria-label={t("رنگ دلخواه", "Custom color", "لون مخصص")}
+                     type="color"
+                     value={color}
+-                    onChange={(e) => setColor(e.target.value)}
++                    onChange={(e) => {setColor(e.target.value);party?.publish({color:e.target.value});}}
+                   />
+                 </div>
+               </div>
+@@ -1815,7 +1935,7 @@ function Watch({ s, m, list }: any) {
+                   min="3"
+                   max="75"
+                   value={position}
+-                  onChange={(e) => setPosition(+e.target.value)}
++                  onChange={(e) => {setPosition(+e.target.value);party?.publish({position:+e.target.value});}}
+                 />
+               </label>
+               <div
+@@ -1865,7 +1985,7 @@ function Watch({ s, m, list }: any) {
+           <video
+             ref={ref}
+             playsInline
+-            autoPlay
++            autoPlay={!party}
+             preload="metadata"
+             poster={s.banner || s.cover || undefined}
+             onError={() => fail(true)}
+@@ -1918,6 +2038,13 @@ function Watch({ s, m, list }: any) {
+               {feedback}
+             </div>
+           )}
++          {sync.blocked && (
++            <button className="party-unmute" dir={direction} onClick={() => sync.unblock()}>
++              <PlayerIcon name="play" />
++              {t("برای همراه شدن با اتاق لمس کن", "Tap to join playback", "اضغط للانضمام")}
++            </button>
++          )}
++          {party?.overlay}
+           <div className="tools">
+             {airplay &&
+               control("cast", "AirPlay", () =>
+@@ -1938,6 +2065,7 @@ function Watch({ s, m, list }: any) {
+               max={duration || 1}
+               step=".1"
+               value={time}
++              disabled={locked}
+               dir="ltr"
+               style={
+                 {
+@@ -1947,6 +2075,7 @@ function Watch({ s, m, list }: any) {
+               onChange={(e) => {
+                 ref.current!.currentTime = +e.target.value;
+                 seek(+e.target.value);
++                sync.seek(+e.target.value);
+                 wake();
+               }}
+             />
+@@ -2020,16 +2149,21 @@ function Watch({ s, m, list }: any) {
+               )}
+             </div>
+           </div>
+-          {marks && time >= marks.start && time < marks.stop && (
++          {!locked && marks && time >= marks.start && time < marks.stop && (
+             <button
+               dir={direction}
+               className="skip"
+-              onClick={() => (ref.current!.currentTime = marks.stop)}
++              onClick={() => {ref.current!.currentTime = marks.stop;sync.seek(marks.stop);}}
+             >
+               {t("رد کردن تیتراژ", "Skip intro", "تخطي المقدمة")}
+             </button>
+           )}
+-          {next && !!marks?.ending && time >= marks.ending && (
++          {party?.isHost && next && !!marks?.ending && time >= marks.ending && (
++            <button dir={direction} className="skip" onClick={() => party.send({ t: "media", id: next.id })}>
++              {t("قسمت بعدی برای همه", "Next episode for all", "الحلقة التالية للجميع")}
++            </button>
++          )}
++          {!party && next && !!marks?.ending && time >= marks.ending && (
+             <a className="skip" href={link(next)}>
+               {t("قسمت بعدی", "Next episode", "الحلقة التالية")}
+             </a>
+@@ -2050,7 +2184,7 @@ function Watch({ s, m, list }: any) {
+         <span>
+           {seasonLabel} {m.season} · {epLabel} {m.ep}
+         </span>
+-        {next && (
++        {!party && next && (
+           <a href={link(next)}>
+             {t("قسمت بعدی", "Next episode", "الحلقة التالية")}{" "}
+             <AccountIcon name="chevron" />
+@@ -2059,6 +2193,7 @@ function Watch({ s, m, list }: any) {
+       </div>
+     </>
+   );
++  if (party) return player;
+   return (
+     <Show
+       {...{ s, list, m, player, toggle, playing }}
+@@ -2642,6 +2777,16 @@ function Show({
+                 <PlayerIcon name="download" />
+               </button>
+             )}
++            {first && (
++              <a
++                className="party-start"
++                href={"/party?show=" + encodeURIComponent(s.id) + "&media=" + encodeURIComponent(first.id)}
++                title={t("تماشای گروهی", "Watch together", "مشاهدة جماعية")}
++              >
++                <AccountIcon name="party" />
++                <span>{t("تماشای گروهی", "Watch together", "مشاهدة جماعية")}</span>
++              </a>
++            )}
+             <button
+               aria-label={t("اشتراک‌گذاری", "Share", "مشاركة")}
+               title={t("اشتراک‌گذاری", "Share", "مشاركة")}
+@@ -2698,6 +2843,15 @@ function Show({
+     </section>
+   );
+ }
++// Inside Telegram, invitations open the Mini App directly in the room.
++async function telegramShare(roomId: string, text: string) {
++  if (!miniContext() || !currentTelegram()?.openTelegramLink) return false;
++  const cfg = await telegramApi("telegram/config");
++  const base = botLink(cfg.username);
++  if (!base) return false;
++  currentTelegram().openTelegramLink("https://t.me/share/url?url=" + encodeURIComponent(base + "=party_" + roomId) + "&text=" + encodeURIComponent(text));
++  return true;
++}
+ function Details() {
+   const [s] = useLoad("show?id=" + encodeURIComponent(id));
+   usePageReady(!!s);
+@@ -2708,6 +2862,7 @@ function Details() {
+ }
+ function AccountIcon({ name }: { name: string }) {
+   const paths: Record<string, string> = {
++    party: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 3.5a4 4 0 0 1 0 7M18 14.3a5 5 0 0 1 4 4.9V21",
+     bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
+     home: "M3 10 12 3l9 7v11h-6v-7H9v7H3Z",
+     search: "M21 21l-6-6 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
+@@ -4052,6 +4207,8 @@ function Header({ catalog }: { catalog?: CatalogSearch }) {
+       ? "/browse?saved=1"
+       : ["watch", "anime"].includes(page)
+         ? "/"
++        : page === "party"
++        ? "/party"
+         : location.pathname;
+   const search = t("جست‌وجو", "Explore", "بحث"),
+     account = t("حساب من", "Account", "حسابي"),
+@@ -4067,6 +4224,7 @@ function Header({ catalog }: { catalog?: CatalogSearch }) {
+           ["/browse", search, "search"],
+           ["/browse?saved=1", t("فهرست من", "My list", "قائمتي"), "bookmark"],
+           ["/history", t("تاریخچه", "History", "السجل"), "history"],
++          ["/party", t("گروهی", "Party", "جماعي"), "party"],
+           ["/account", account, "user"],
+         ].map(([url, label, icon]) => (
+           <a
+@@ -4514,7 +4672,7 @@ function App() {
+   }catch{}
+   const needsAccount =
+     me.guest &&
+-    (["account", "history", "alerts"].includes(page) ||
++    (["account", "history", "alerts", "party"].includes(page) ||
+       (page === "browse" && params.has("saved")));
+   if (page === "browse" && !needsAccount) return <Catalog />;
+   return (
+@@ -4525,6 +4683,11 @@ function App() {
+         <Account />
+       ) : page === "alerts" || page === "history" ? (
+         <History alerts={page === "alerts"} />
++      ) : page === "party" ? (
++        <PartyPage
++          id={id || ""}
++          kit={{ api, t, lang, Watch, unpack, toast, go, usePageReady, Loading, Icon: PlayerIcon, telegramShare }}
++        />
+       ) : ["anime", "watch"].includes(page) ? (
+         <Details />
+       ) : (
+diff --git a/party-sync.mjs b/party-sync.mjs
+new file mode 100644
+index 0000000..b7ae774
+--- /dev/null
++++ b/party-sync.mjs
+@@ -0,0 +1,4 @@
++// Shared by the room (server) and the player (browser): where playback should be
++// at a given server time. `at` may lie in the near future (episode countdown).
++export const positionAt = (play, now) =>
++  play.playing ? play.pos + (Math.max(0, now - play.at) / 1000) * play.rate : play.pos;
+diff --git a/party.css b/party.css
+new file mode 100644
+index 0000000..a9f19f8
+--- /dev/null
++++ b/party.css
+@@ -0,0 +1,116 @@
++/* Watch party. Uses the site's crimson tokens (--accent, --edge, --glass). */
++.party-home,.party-invite{max-width:860px;margin:0 auto;padding:0 var(--pad,16px) 40px;display:grid;gap:16px}
++.party-home h1,.party-invite h1{margin:0;font-size:clamp(22px,4vw,30px)}
++.party-intro p{margin:4px 0 0;opacity:.72}
++.party-card{background:var(--glass,#100d11df);border:var(--edge,1px solid #ffffff19);border-radius:16px;padding:16px;min-width:0}
++.party-card h2{margin:0 0 10px;font-size:17px}
++.party-invite{max-width:440px;padding-top:12px}
++.party-invite .party-card{display:grid;justify-items:center;text-align:center;gap:10px;padding:24px}
++.party-invite .party-card img{width:150px;aspect-ratio:2/3;object-fit:cover;border-radius:12px}
++.party-invite .party-card p{margin:0;opacity:.75}
++:is(.party-bar,.party-dialog,.party-ended,.party-tabs,.party-people,.party-manage,.party-compose,.party-reactions,.party-home,.party-invite,.party-picker) :is(button,a){display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:6px 14px;border-radius:10px;border:var(--edge,1px solid #ffffff19);background:#ffffff0d;color:inherit;font:inherit;text-decoration:none;cursor:pointer}
++.party-room button.primary,.party-home .primary,.party-invite .primary{background:var(--red,#c8102e);border-color:transparent;color:#fff}
++.party-bar button:disabled,.party-compose button:disabled,.party-picker button:disabled{opacity:.45;cursor:default}
++:is(.party-bar,.party-dialog,.party-ended,.party-home,.party-invite) button svg{width:18px;height:18px;flex:none}
++:is(.party-compose,.party-dialog,.party-home) input:where(:not([type=checkbox])){min-width:0;min-height:42px;border-radius:10px;border:var(--edge,1px solid #ffffff19);background:#0008;color:inherit;font:inherit;padding:6px 12px}
++.party-room .party-danger{color:#ff8a96;border-color:#ff344955}
++.party-muted{opacity:.65;font-size:13px}
++.party-mine{display:flex;align-items:center;gap:12px;border-color:#ff344966}
++.party-mine img{width:52px;aspect-ratio:2/3;object-fit:cover;border-radius:8px}
++.party-mine div{display:grid;flex:1;min-width:0}
++.party-mine small,.party-mine span{opacity:.65;font-size:12px}
++.party-join{display:flex;flex-wrap:wrap;gap:8px}
++.party-join h2{width:100%;margin:0}
++.party-join input{flex:1 1 220px}
++
++.party-picker{display:grid;gap:12px;min-width:0}
++.party-picker>input{width:100%;box-sizing:border-box}
++.party-shows{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:10px;max-height:420px;overflow:auto}
++.party-picker .party-shows button{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;padding:4px;gap:4px;min-width:0}
++.party-shows img,.party-noart{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:7px;background:#ffffff12}
++.party-shows span:last-child{font-size:12px;line-height:1.5;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
++.party-picked{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
++.party-picked img{width:36px;height:52px;object-fit:cover;border-radius:6px}
++.party-episodes{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:8px;max-height:300px;overflow:auto}
++.party-picker .party-episodes button[aria-pressed="true"]{border-color:var(--accent,#ff3449);background:#ff344933}
++
++.party-room{max-width:1600px;margin:0 auto;padding:0 clamp(8px,2vw,28px) 24px;display:grid;gap:12px;min-width:0}
++.party-wait{display:grid;place-items:center;min-height:220px;opacity:.7}
++.party-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
++.party-title{display:flex;align-items:center;gap:10px;min-width:0}
++.party-title i{width:9px;height:9px;border-radius:50%;background:#e8a23a;flex:none}
++.party-title i.on{background:#39d98a;box-shadow:0 0 10px #39d98a}
++.party-title h1{margin:0;font-size:18px;line-height:1.4}
++.party-title small{opacity:.65}
++.party-actions{display:flex;flex-wrap:wrap;gap:8px}
++.party-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,360px);gap:14px;align-items:start}
++.party-video{display:grid;gap:10px;min-width:0}
++.party-reactions{display:flex;justify-content:center;gap:6px;flex-wrap:wrap}
++.party-room .party-reactions button{min-width:42px;padding:4px 8px;font-size:19px;border-radius:999px}
++.party-ended{display:grid;gap:10px;justify-items:center;text-align:center;border-color:#ff344966}
++.party-ended .party-actions{justify-content:center}
++
++.party-side{display:flex;flex-direction:column;height:min(720px,calc(100dvh - 190px));min-height:420px;background:var(--glass,#100d11df);border:var(--edge,1px solid #ffffff19);border-radius:16px;overflow:hidden;min-width:0}
++.party-tabs{display:flex;border-bottom:var(--edge,1px solid #ffffff19)}
++.party-room .party-tabs button{flex:1;border:0;border-radius:0;background:none;border-bottom:2px solid transparent;min-height:46px}
++.party-room .party-tabs button[aria-selected="true"]{border-bottom-color:var(--accent,#ff3449);color:#fff}
++.party-tabs em{font-style:normal;background:var(--accent,#ff3449);color:#fff;border-radius:99px;padding:0 6px;font-size:11px}
++.party-tabs span{opacity:.6;font-size:12px}
++.party-feed,.party-people,.party-manage{flex:1;overflow-y:auto;padding:12px;overscroll-behavior:contain}
++.party-feed[hidden]{display:none}
++.party-feed article{display:flex;gap:8px;align-items:flex-start;margin-bottom:10px}
++.party-feed article>div{min-width:0;flex:1}
++.party-feed article small{display:block;opacity:.7;font-size:11px}
++.party-feed article time{opacity:.6}
++.party-feed article p{margin:2px 0 0;background:#ffffff0f;border-radius:4px 12px 12px;padding:5px 10px;width:fit-content;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
++.party-feed article.mine p{background:#ff344933}
++.party-room .party-feed .party-remove{min-height:26px;padding:0 7px;border:0;background:none;opacity:.35}
++.party-system{text-align:center;font-size:12px;opacity:.55;margin:8px 0}
++.party-avatar{width:30px;height:30px;border-radius:50%;flex:none;display:grid;place-items:center;overflow:hidden;font-size:13px;color:#fff}
++.party-avatar img{width:100%;height:100%;object-fit:cover}
++.party-compose{display:flex;gap:8px;padding:10px;border-top:var(--edge,1px solid #ffffff19)}
++.party-compose input{flex:1;font-size:16px}
++.party-people>div{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:var(--edge,1px solid #ffffff19)}
++.party-people>div>span:nth-child(2),.party-people>div>span:first-child:not(.party-avatar){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
++.party-people em{font-style:normal;font-size:12px;opacity:.75}
++.party-people h3{font-size:13px;margin:16px 0 4px;opacity:.6}
++.party-manage{display:flex;flex-direction:column;gap:14px}
++.party-check{display:flex;align-items:center;gap:10px;cursor:pointer;line-height:1.6}
++.party-check input{width:18px;height:18px;min-height:0;flex:none}
++
++.party-overlay{position:fixed;inset:0;z-index:2000;background:#000b;display:grid;place-items:center;padding:14px}
++.party-dialog{width:min(620px,100%);max-height:88dvh;overflow:auto;box-sizing:border-box;background:#130f14;border:var(--edge,1px solid #ffffff19);border-radius:18px;padding:16px;display:grid;gap:12px}
++.party-dialog-head{display:flex;justify-content:space-between;align-items:center}
++.party-dialog h2{margin:0;font-size:17px}
++.party-link{width:100%;box-sizing:border-box}
++
++/* Layers inside the player, visible in full screen as well. */
++.party-bubbles{position:absolute;top:56px;right:10px;max-width:min(320px,70%);display:none;gap:5px;pointer-events:none;z-index:4}
++.expanded .party-bubbles{display:grid;justify-items:end}
++.party-bubbles p{margin:0;background:#000a;border-radius:10px;padding:4px 10px;font-size:13px;color:#fff;overflow-wrap:anywhere}
++.party-floats{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4}
++.party-floats span{position:absolute;bottom:16%;font-size:30px;animation:party-float 2.6s ease-out forwards}
++@keyframes party-float{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(-160px)}}
++.party-count{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#000b;color:#fff;border-radius:999px;padding:4px 18px;font-size:20px;z-index:5;pointer-events:none}
++.party-reconnect{font-size:13px}
++.stage .party-unmute{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:6;display:flex;align-items:center;gap:8px;background:var(--red,#c8102e);color:#fff;border:0;border-radius:999px;padding:12px 20px;font:inherit;white-space:nowrap;cursor:pointer}
++.stage .party-unmute svg{width:20px;height:20px}
++.party-locked{display:grid;gap:8px;padding:8px}
++.party-locked p{margin:0;opacity:.7;font-size:12px}
++.stage input.scrub:disabled{cursor:default}
++
++.show-actions .party-start{display:flex;align-items:center;justify-content:center;gap:7px;border:var(--edge,1px solid #ffffff19);border-radius:10px;padding:8px 12px;color:inherit;text-decoration:none;white-space:nowrap}
++.show-actions .party-start svg{width:19px;height:19px}
++
++@media(max-width:920px){
++  .party-main{grid-template-columns:minmax(0,1fr)}
++  .party-side{height:56dvh;min-height:340px}
++  .party-bar{gap:6px}
++  .party-room{gap:8px}
++  .party-home,.party-invite,.party-room{padding-bottom:96px}
++}
++@media(max-width:560px){
++  .party-room .party-actions>*{flex:1 1 auto}
++  .party-mine{flex-wrap:wrap}
++}
++@media(prefers-reduced-motion:reduce){.party-floats span{animation-duration:.1s}}
+diff --git a/party.mjs b/party.mjs
+new file mode 100644
+index 0000000..b188bd9
+--- /dev/null
++++ b/party.mjs
+@@ -0,0 +1,632 @@
++// Watch parties ("تماشای گروهی"). Every room is one Durable Object, so its
++// playback state, chat and members are physically separate from every other
++// room. D1 only keeps the list of open rooms; deleting the row expires the link.
++import { database } from "./sync.mjs";
++import { playable } from "./library-rules.mjs";
++import { positionAt } from "./party-sync.mjs";
++
++export const LIMITS = {
++  lifetime: 24 * 3600000, // a link never outlives one day
++  idle: 2 * 3600000, // closed after this long with nobody connected
++  members: 50,
++  tabs: 4,
++  chat: 100,
++  chatLength: 500,
++  subtitleBytes: 1500000,
++  cues: 6000,
++  lead: 3000, // countdown before a newly chosen episode starts
++};
++const RECHECK = 60000;
++const REACTIONS = ["❤️", "😂", "😮", "😢", "🔥", "👏"];
++const ROOM_ID = /^[A-Za-z0-9_-]{22}$/;
++const json = (value, status = 200) =>
++  Response.json(value, { status, headers: { "Cache-Control": "private, no-store" } });
++const base64url = (bytes) =>
++  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
++const newRoomId = () => base64url(crypto.getRandomValues(new Uint8Array(16)));
++async function memberId(room, uid) {
++  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(room + ":" + uid));
++  return Array.from(new Uint8Array(bytes, 0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
++}
++
++export async function ensurePartyTable(db) {
++  await db.run("CREATE TABLE IF NOT EXISTS watch_rooms(id TEXT PRIMARY KEY, host TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL)");
++}
++// A missing table only means nobody has opened a room yet.
++const optional = async (promise, fallback) => {
++  try {
++    return await promise;
++  } catch (e) {
++    if (/no such table/i.test(String(e?.message))) return fallback;
++    throw e;
++  }
++};
++const openRoom = (db, id) =>
++  optional(db.one("SELECT * FROM watch_rooms WHERE id=? AND expires>?", id, Date.now()), null);
++
++/** Only a published, playable episode of this site can be watched together. */
++export async function partyMedia(env, db, mediaId) {
++  if (typeof mediaId !== "string" || !mediaId || mediaId.length > 150) return null;
++  const row = await db.one(
++    `SELECT m.id,m.show,m.season,m.ep,s.name sname,s.meta FROM media m JOIN shows s ON s.id=m.show WHERE m.id=? AND s.hidden=0 AND ${playable(env)}`,
++    mediaId,
++  );
++  if (!row) return null;
++  let meta = {};
++  try {
++    meta = JSON.parse(row.meta) || {};
++  } catch {}
++  return {
++    id: row.id,
++    show: row.show,
++    season: row.season,
++    ep: row.ep,
++    title: String(meta.title || row.sname || "").slice(0, 200),
++    cover: String(meta.cover || meta.banner || "").slice(0, 500),
++    movie: !!meta.movie,
++  };
++}
++
++async function displayName(db, uid) {
++  let name = "";
++  try {
++    name = JSON.parse((await db.one("SELECT data FROM profile WHERE id=?", uid))?.data || "{}").name || "";
++  } catch {}
++  if (!name)
++    name = (await optional(db.one("SELECT name FROM telegram_accounts WHERE member=?", uid), null))?.name || "";
++  // Never expose e-mail addresses to other people in a room.
++  return String(name).trim().slice(0, 40);
++}
++
++const stubFor = (env, id) => env.ROOMS.get(env.ROOMS.idFromName(id));
++const roomRequest = (env, id, action, identity, init = {}) =>
++  stubFor(env, id).fetch(
++    new Request("https://room/" + action, {
++      ...init,
++      headers: { ...(init.headers || {}), "x-party": encodeURIComponent(JSON.stringify(identity)) },
++    }),
++  );
++
++/** Closes every room of an account (account removal, block, or a new room). */
++export async function closeRoomsOf(env, db, uid) {
++  if (!env.ROOMS) return;
++  const rows = await optional(db.all("SELECT id FROM watch_rooms WHERE host=?", uid), []);
++  for (const row of rows) {
++    await roomRequest(env, row.id, "destroy", { uid, room: row.id }, { method: "POST" });
++    await db.run("DELETE FROM watch_rooms WHERE id=?", row.id);
++  }
++}
++export async function cleanupParties(db) {
++  await optional(db.run("DELETE FROM watch_rooms WHERE expires<?", Date.now()), null);
++}
++
++async function readLimited(req, max) {
++  if (Number(req.headers.get("Content-Length") || 0) > max || !req.body) return null;
++  const reader = req.body.getReader(),
++    decoder = new TextDecoder();
++  let size = 0,
++    text = "";
++  while (true) {
++    const { done, value } = await reader.read();
++    if (done) break;
++    size += value.byteLength;
++    if (size > max) {
++      await reader.cancel();
++      return null;
++    }
++    text += decoder.decode(value, { stream: true });
++  }
++  return text + decoder.decode();
++}
++
++/**
++ * HTTP surface of the feature. The worker has already authenticated `uid` and
++ * applied the membership, approval and rate-limit rules.
++ */
++export async function partyRoute(req, env, db, uid, sessionKey, p) {
++  if (!env.ROOMS) return json({ error: "PARTY_DISABLED" }, 503);
++  const url = new URL(req.url),
++    post = req.method === "POST",
++    action = p.slice("/api/party/".length);
++  const identity = async (id) => ({
++    uid,
++    room: id,
++    pid: await memberId(id, uid),
++    name: await displayName(db, uid),
++    key: sessionKey,
++  });
++
++  if (action === "mine" && !post) {
++    const row = await optional(
++      db.one("SELECT id FROM watch_rooms WHERE host=? AND expires>? ORDER BY created DESC LIMIT 1", uid, Date.now()),
++      null,
++    );
++    if (!row) return json({ room: null });
++    const info = await roomRequest(env, row.id, "info", await identity(row.id));
++    if (!info.ok) {
++      await db.run("DELETE FROM watch_rooms WHERE id=?", row.id);
++      return json({ room: null });
++    }
++    return json({ room: { id: row.id, ...(await info.json()) } });
++  }
++
++  if (action === "create" && post) {
++    const raw = await readLimited(req, 2000);
++    let body;
++    try {
++      body = JSON.parse(raw);
++    } catch {
++      return json({}, 400);
++    }
++    const media = await partyMedia(env, db, body?.media);
++    if (!media) return json({ error: "MEDIA" }, 404);
++    await ensurePartyTable(db);
++    // One open link per host: making a new one expires the previous one.
++    await closeRoomsOf(env, db, uid);
++    const id = newRoomId(),
++      created = Date.now(),
++      expires = created + LIMITS.lifetime;
++    const who = await identity(id);
++    const pos = Number.isFinite(body.pos) && body.pos > 0 ? Math.min(body.pos, 86400) : 0;
++    const made = await roomRequest(env, id, "create", who, {
++      method: "POST",
++      body: JSON.stringify({ media, pos, expires }),
++    });
++    if (!made.ok) return json({ error: "Service unavailable" }, 502);
++    await db.run("INSERT INTO watch_rooms VALUES(?,?,?,?)", id, uid, created, expires);
++    return json({ id });
++  }
++
++  const id = url.searchParams.get("id") || "";
++  if (!ROOM_ID.test(id) || !(await openRoom(db, id))) return json({ error: "EXPIRED" }, 404);
++
++  if (action === "info" && !post) return roomRequest(env, id, "info", await identity(id));
++  if (action === "socket" && !post) {
++    // Browsers always send Origin on WebSocket handshakes; reject other sites.
++    if (req.headers.get("Origin") !== env.ORIGIN) return json({}, 403);
++    if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") return json({}, 426);
++    return roomRequest(env, id, "socket", await identity(id), { headers: { Upgrade: "websocket" } });
++  }
++  if (action === "subtitle") {
++    if (!post) return roomRequest(env, id, "subtitle", await identity(id));
++    const raw = await readLimited(req, LIMITS.subtitleBytes);
++    if (raw == null) return json({ error: "TOO_LARGE" }, 413);
++    return roomRequest(env, id, "subtitle", await identity(id), { method: "POST", body: raw });
++  }
++  if (action === "avatar" && !post) {
++    const target = await roomRequest(env, id, "who?pid=" + encodeURIComponent(url.searchParams.get("u") || ""), await identity(id));
++    if (!target.ok) return json({}, 404);
++    const img = await db.one("SELECT bytes FROM images WHERE id=?", "avatar:" + (await target.json()).uid);
++    return img
++      ? new Response(new Uint8Array(img.bytes), {
++          headers: { "Content-Type": "image/jpeg", "Cache-Control": "private,max-age=300", "X-Content-Type-Options": "nosniff" },
++        })
++      : json({}, 404);
++  }
++  return json({}, 404);
++}
++
++/* ------------------------------------------------------------------ room -- */
++
++const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
++const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : null);
++// Shared player settings a controller may change; everything else is ignored.
++const VIEW = {
++  quality: (v) => text(v, 20),
++  audio: (v) => text(v, 90),
++  subOn: (v) => (typeof v === "boolean" ? v : null),
++  offset: (v) => (Number.isFinite(v) ? clamp(v, -600, 600) : null),
++  font: (v) => (Number.isFinite(v) ? clamp(Math.round(v), 12, 46) : null),
++  color: (v) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : null),
++  position: (v) => (Number.isFinite(v) ? clamp(Math.round(v), 3, 75) : null),
++  sub: (v) => {
++    if (!v || !["off", "server", "embedded"].includes(v.type)) return null;
++    return { type: v.type, value: text(v.value, 200) || "" };
++  },
++};
++
++export class WatchRoom {
++  constructor(ctx, env) {
++    this.ctx = ctx;
++    this.env = env;
++    this.db = database(env);
++    this.room = undefined;
++    this.chat = undefined;
++  }
++  async load() {
++    if (this.room === undefined) {
++      this.room = (await this.ctx.storage.get("room")) || null;
++      this.chat = (await this.ctx.storage.get("chat")) || [];
++    }
++    return this.room;
++  }
++  save() {
++    return this.ctx.storage.put("room", this.room);
++  }
++  sockets() {
++    return this.ctx.getWebSockets().filter((ws) => ws.readyState === 1 && !ws.deserializeAttachment()?.gone);
++  }
++  send(ws, message) {
++    try {
++      ws.send(JSON.stringify(message));
++    } catch {}
++  }
++  broadcast(message) {
++    const data = JSON.stringify(message),
++      stale = Date.now() - RECHECK * 3;
++    for (const ws of this.sockets()) {
++      // A client that stops pinging is no longer re-authorized, so drop it.
++      if (ws.deserializeAttachment().checked < stale) this.drop(ws, 4003, "stale");
++      else
++        try {
++          ws.send(data);
++        } catch {}
++    }
++  }
++  drop(ws, code, reason) {
++    const a = ws.deserializeAttachment() || {};
++    ws.serializeAttachment({ ...a, gone: true });
++    try {
++      ws.close(code, reason);
++    } catch {}
++  }
++  members() {
++    const seen = new Map();
++    for (const ws of this.sockets()) {
++      const a = ws.deserializeAttachment();
++      seen.set(a.pid, { pid: a.pid, name: a.name, host: a.uid === this.room.host });
++    }
++    return [...seen.values()].sort((a, b) => b.host - a.host || a.pid.localeCompare(b.pid));
++  }
++  sendMembers() {
++    const list = this.members(),
++      banned = this.room.banned.map(({ pid, name }) => ({ pid, name }));
++    for (const ws of this.sockets()) {
++      const host = ws.deserializeAttachment().uid === this.room.host;
++      this.send(ws, { t: "members", list, ...(host ? { banned } : {}) });
++    }
++  }
++  publicState() {
++    const r = this.room;
++    return {
++      media: r.media,
++      play: r.play,
++      view: r.view,
++      settings: r.settings,
++      expires: r.expires,
++    };
++  }
++  async addChat(entry) {
++    const message = { id: ++this.room.seq, at: Date.now(), ...entry };
++    this.chat.push(message);
++    while (this.chat.length > LIMITS.chat) this.chat.shift();
++    await this.ctx.storage.put({ chat: this.chat, room: this.room });
++    this.broadcast({ t: "chat", m: message });
++  }
++  async destroy(reason) {
++    for (const ws of this.ctx.getWebSockets()) {
++      this.send(ws, { t: "closed", reason });
++      this.drop(ws, 4002, reason);
++    }
++    const id = this.room?.id;
++    this.room = null;
++    this.chat = [];
++    await this.ctx.storage.deleteAlarm();
++    await this.ctx.storage.deleteAll();
++    return id;
++  }
++  async schedule() {
++    const idle = this.sockets().length ? Infinity : Date.now() + LIMITS.idle;
++    await this.ctx.storage.setAlarm(Math.min(this.room.expires, idle));
++  }
++  async alarm() {
++    if (!(await this.load())) return;
++    if (Date.now() < this.room.expires && this.sockets().length) return this.schedule();
++    const id = await this.destroy("expired");
++    await this.db.run("DELETE FROM watch_rooms WHERE id=?", id);
++  }
++
++  async fetch(req) {
++    const url = new URL(req.url),
++      action = url.pathname.slice(1);
++    const who = JSON.parse(decodeURIComponent(req.headers.get("x-party")));
++    await this.load();
++
++    if (action === "create") {
++      const { media, pos, expires } = await req.json();
++      this.room = {
++        id: who.room,
++        host: who.uid,
++        hostName: who.name,
++        expires,
++        media,
++        play: { playing: false, pos, at: Date.now(), rate: 1 },
++        view: null,
++        settings: { control: "host", locked: false, chat: true },
++        banned: [],
++        joined: {},
++        sub: 0,
++        seq: 0,
++      };
++      this.chat = [];
++      await this.save();
++      await this.ctx.storage.setAlarm(Math.min(expires, Date.now() + LIMITS.idle));
++      return json({ ok: true });
++    }
++    if (action === "destroy") {
++      if (this.room && this.room.host === who.uid) await this.destroy("closed");
++      return json({ ok: true });
++    }
++    const room = this.room;
++    if (!room || Date.now() >= room.expires) return json({ error: "EXPIRED" }, 404);
++    const banned = room.banned.some((x) => x.uid === who.uid),
++      isHost = who.uid === room.host,
++      online = this.members(),
++      present = online.some((x) => x.pid === who.pid),
++      full = !present && !isHost && online.length >= LIMITS.members,
++      locked = room.settings.locked && !isHost && !room.joined[who.pid];
++
++    if (action === "info")
++      return json({
++        host: room.hostName,
++        media: room.media,
++        online: online.length,
++        isHost,
++        banned,
++        locked,
++        full,
++        expires: room.expires,
++      });
++    if (banned) return json({ error: "BANNED" }, 403);
++
++    if (action === "socket") {
++      const pair = new WebSocketPair(),
++        client = pair[0],
++        server = pair[1];
++      const refuse = (code, reason) => {
++        server.accept();
++        server.send(JSON.stringify({ t: "refused", reason }));
++        server.close(code, reason);
++        return new Response(null, { status: 101, webSocket: client });
++      };
++      if (locked) return refuse(4005, "locked");
++      if (full) return refuse(4004, "full");
++      const mine = this.sockets().filter((ws) => ws.deserializeAttachment().uid === who.uid);
++      if (mine.length >= LIMITS.tabs) this.drop(mine[0], 4006, "replaced");
++      this.ctx.acceptWebSocket(server);
++      server.serializeAttachment({
++        uid: who.uid,
++        pid: who.pid,
++        name: who.name,
++        key: who.key,
++        checked: Date.now(),
++        tokens: 20,
++        last: Date.now(),
++        chats: [],
++      });
++      const first = !room.joined[who.pid];
++      room.joined[who.pid] = true;
++      if (isHost) room.hostName = who.name;
++      await this.save();
++      this.send(server, {
++        t: "welcome",
++        you: { pid: who.pid, host: isHost, name: who.name },
++        room: this.publicState(),
++        chat: this.chat,
++        now: Date.now(),
++      });
++      this.sendMembers();
++      if (first && !isHost) await this.addChat({ sys: "join", name: who.name, pid: who.pid });
++      return new Response(null, { status: 101, webSocket: client });
++    }
++    // Everything below is for people who are actually inside the room.
++    if (!present && !isHost) return json({ error: "NOT_MEMBER" }, 403);
++    if (action === "who") {
++      const pid = url.searchParams.get("pid");
++      const target = this.sockets().map((ws) => ws.deserializeAttachment()).find((a) => a.pid === pid);
++      return target ? json({ uid: target.uid }) : json({}, 404);
++    }
++    if (action === "subtitle" && req.method === "GET") {
++      const sub = await this.ctx.storage.get("sub");
++      return sub ? json(sub) : json({}, 404);
++    }
++    if (action === "subtitle") {
++      if (!isHost && room.settings.control !== "all") return json({ error: "HOST_ONLY" }, 403);
++      let body;
++      try {
++        body = JSON.parse(await req.text());
++      } catch {
++        return json({}, 400);
++      }
++      if (body?.media !== room.media.id) return json({ error: "STALE" }, 409);
++      if (!Array.isArray(body.cues) || !body.cues.length || body.cues.length > LIMITS.cues) return json({}, 400);
++      const cues = body.cues.map((c) => ({
++        start: Number(c?.start),
++        end: Number(c?.end),
++        text: text(c?.text, 600),
++      }));
++      if (cues.some((c) => !Number.isFinite(c.start) || !Number.isFinite(c.end) || c.text == null)) return json({}, 400);
++      const name = text(body.name, 120) || "subtitle",
++        version = ++room.sub;
++      if (new TextEncoder().encode(JSON.stringify(cues)).length > LIMITS.subtitleBytes) return json({ error: "TOO_LARGE" }, 413);
++      await this.ctx.storage.put("sub", { v: version, name, cues });
++      room.view = { ...(room.view || {}), sub: { type: "upload", value: String(version), name }, subOn: true };
++      await this.save();
++      this.broadcast({ t: "view", view: room.view, by: who.pid });
++      await this.addChat({ sys: "subtitle", name: who.name, pid: who.pid });
++      return json({ v: version });
++    }
++    return json({}, 404);
++  }
++
++  // Sessions can be revoked while a socket is open (logout, block, removal).
++  async authorized(a) {
++    return !!(await this.db.one(
++      "SELECT 1 ok FROM members JOIN sessions ON members.id=sessions.member WHERE sessions.key=? AND sessions.expires>? AND members.id=? AND blocked=0",
++      a.key,
++      Date.now(),
++      a.uid,
++    ));
++  }
++
++  async webSocketMessage(ws, data) {
++    if (!(await this.load())) return this.drop(ws, 4002, "expired");
++    let a = ws.deserializeAttachment();
++    if (!a || a.gone) return;
++    if (typeof data !== "string" || data.length > 4000) return;
++    let m;
++    try {
++      m = JSON.parse(data);
++    } catch {
++      return;
++    }
++    if (!m || typeof m.t !== "string") return;
++    const now = Date.now();
++    // Token bucket: protects the room from a runaway or hostile client.
++    const tokens = Math.min(20, a.tokens + ((now - a.last) / 1000) * 6);
++    if (tokens < 1) return this.send(ws, { t: "error", code: "slow" });
++    a = { ...a, tokens: tokens - 1, last: now };
++    if (now - a.checked > RECHECK) {
++      if (!(await this.authorized(a))) return this.drop(ws, 4003, "signed-out");
++      a.checked = now;
++    }
++    ws.serializeAttachment(a);
++
++    const room = this.room,
++      isHost = a.uid === room.host,
++      controls = isHost || room.settings.control === "all";
++    if (m.t === "ping") return this.send(ws, { t: "pong", c: m.c, s: now });
++    if (m.t === "sync") return this.send(ws, { t: "state", play: room.play, media: room.media.id });
++
++    if (m.t === "chat") {
++      const body = typeof m.text === "string" ? m.text.trim().slice(0, LIMITS.chatLength) : "";
++      if (!body) return;
++      if (!room.settings.chat && !isHost) return this.send(ws, { t: "error", code: "chat-off" });
++      const recent = a.chats.filter((x) => now - x < 6000);
++      if (recent.length >= 5) return this.send(ws, { t: "error", code: "slow" });
++      ws.serializeAttachment({ ...a, chats: [...recent, now] });
++      return this.addChat({ name: a.name, pid: a.pid, host: isHost, text: body });
++    }
++    if (m.t === "react") {
++      if (REACTIONS.includes(m.e) && (room.settings.chat || isHost))
++        this.broadcast({ t: "react", e: m.e, name: a.name, pid: a.pid });
++      return;
++    }
++
++    if (["play", "pause", "seek", "rate", "ended"].includes(m.t)) {
++      // Commands aimed at the previous episode are ignored.
++      if (!controls || m.media !== room.media.id) return this.send(ws, { t: "state", play: room.play, media: room.media.id });
++      const play = room.play;
++      let pos = Number.isFinite(m.pos) ? clamp(m.pos, 0, 86400) : positionAt(play, now);
++      if (m.t === "rate") {
++        if (![0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].includes(m.rate)) return;
++        room.play = { ...play, pos: positionAt(play, now), at: Math.max(now, play.at), rate: m.rate };
++      } else if (m.t === "seek") room.play = { ...play, pos, at: now, ended: false };
++      else if (m.t === "play") room.play = { ...play, playing: true, pos, at: now, ended: false };
++      else room.play = { ...play, playing: false, pos, at: now, ended: m.t === "ended" };
++      await this.save();
++      return this.broadcast({ t: "state", play: room.play, media: room.media.id, by: a.pid, name: a.name, action: m.t });
++    }
++
++    if (m.t === "view") {
++      if (!controls || m.media !== room.media.id || !m.patch || typeof m.patch !== "object") return;
++      const view = { ...(room.view || {}) };
++      for (const [key, check] of Object.entries(VIEW))
++        if (Object.hasOwn(m.patch, key)) {
++          const value = check(m.patch[key]);
++          if (value !== null) view[key] = value;
++        }
++      room.view = view;
++      await this.save();
++      return this.broadcast({ t: "view", view, by: a.pid });
++    }
++
++    // Another file of the same episode (quality/version) keeps the position.
++    if (m.t === "version") {
++      if (!controls) return;
++      const media = await partyMedia(this.env, this.db, m.id);
++      if (!media || media.show !== room.media.show || media.season !== room.media.season || media.ep !== room.media.ep) return;
++      room.media = media;
++      room.play = { ...room.play, pos: positionAt(room.play, now), at: now };
++      await this.save();
++      return this.broadcast({ t: "media", media, play: room.play, view: room.view, same: true });
++    }
++
++    if (!isHost) return this.send(ws, { t: "error", code: "host-only" });
++
++    if (m.t === "media") {
++      const media = await partyMedia(this.env, this.db, m.id);
++      if (!media) return this.send(ws, { t: "error", code: "media" });
++      room.media = media;
++      room.play = { playing: true, pos: 0, at: now + LIMITS.lead, rate: room.play.rate };
++      // Subtitles and audio tracks belong to a file; the look is kept.
++      if (room.view) {
++        const { sub, quality, offset, ...look } = room.view;
++        room.view = { ...look, quality, offset: 0, sub: sub?.type === "embedded" ? sub : null };
++      }
++      await this.ctx.storage.delete("sub");
++      await this.save();
++      this.broadcast({ t: "media", media, play: room.play, view: room.view });
++      return this.addChat({ sys: "media", name: a.name, pid: a.pid, title: media.title, ep: media.ep, season: media.season, movie: media.movie });
++    }
++    if (m.t === "settings") {
++      if (m.control === "host" || m.control === "all") room.settings.control = m.control;
++      if (typeof m.locked === "boolean") room.settings.locked = m.locked;
++      if (typeof m.chat === "boolean") room.settings.chat = m.chat;
++      await this.save();
++      return this.broadcast({ t: "settings", settings: room.settings });
++    }
++    if (m.t === "kick") {
++      const targets = this.sockets().filter((x) => x.deserializeAttachment().pid === m.pid);
++      const target = targets[0]?.deserializeAttachment();
++      if (!target || target.uid === room.host) return;
++      room.banned.push({ uid: target.uid, pid: target.pid, name: target.name });
++      delete room.joined[target.pid];
++      await this.save();
++      for (const x of targets) {
++        this.send(x, { t: "kicked" });
++        this.drop(x, 4001, "kicked");
++      }
++      this.sendMembers();
++      return this.addChat({ sys: "kick", name: target.name, pid: target.pid });
++    }
++    if (m.t === "unban") {
++      room.banned = room.banned.filter((x) => x.pid !== m.pid);
++      await this.save();
++      return this.sendMembers();
++    }
++    if (m.t === "delete") {
++      this.chat = this.chat.filter((x) => x.id !== m.id);
++      await this.ctx.storage.put("chat", this.chat);
++      return this.broadcast({ t: "deleted", id: m.id });
++    }
++    if (m.t === "close") {
++      // Remove the link first so nobody can join while sockets are closing.
++      await this.db.run("DELETE FROM watch_rooms WHERE id=?", room.id);
++      await this.destroy("closed");
++    }
++  }
++
++  async gone(ws) {
++    if (!(await this.load())) return;
++    const a = ws.deserializeAttachment();
++    if (a && !a.gone) ws.serializeAttachment({ ...a, gone: true });
++    this.sendMembers();
++    // Nobody is watching: keep the place for whoever comes back.
++    const play = this.room.play;
++    if (!this.sockets().length && play.playing) {
++      this.room.play = { ...play, playing: false, pos: positionAt(play, Date.now()), at: Date.now() };
++      await this.save();
++    }
++    await this.schedule();
++  }
++  async webSocketClose(ws, code) {
++    try {
++      ws.close(code === 1005 || code === 1006 ? 1000 : code);
++    } catch {}
++    await this.gone(ws);
++  }
++  async webSocketError(ws) {
++    await this.gone(ws);
++  }
++}
+diff --git a/party.tsx b/party.tsx
+new file mode 100644
+index 0000000..945fdec
+--- /dev/null
++++ b/party.tsx
+@@ -0,0 +1,812 @@
++// Watch-party screens: pick an episode, accept an invitation, and the room
++// itself (synchronised player, live chat, members and host controls).
++import React, { useState as state, useEffect as effect, useRef, useMemo } from "react";
++import { positionAt } from "./party-sync.mjs";
++
++type Row = Record<string, any>;
++type Play = { playing: boolean; pos: number; at: number; rate: number; ended?: boolean };
++type View = {
++  quality?: string; audio?: string; subOn?: boolean; offset?: number; font?: number;
++  color?: string; position?: number; sub?: { type: string; value: string; name?: string } | null;
++};
++type Shared = { v: number; name: string; cues: { start: number; end: number; text: string }[] };
++export type PartyLink = {
++  pid: string; isHost: boolean; controls: boolean; connected: boolean;
++  play: Play; view: View | null; ownQuality: boolean; overlay: React.ReactNode;
++  now: () => number;
++  send: (message: Row) => void;
++  publish: (patch: View) => void;
++  uploadSub: (name: string, cues: Shared["cues"], done: (version: number) => void) => Promise<void>;
++  fetchSub: () => Promise<Shared>;
++  setOwnQuality: (value: boolean) => void;
++  chooseLocal: (mediaId: string) => void;
++};
++type Kit = {
++  api: (route: string, body?: any) => Promise<any>;
++  t: (fa: string, en: string, ar: string) => string;
++  lang: string;
++  Watch: any;
++  unpack: (x: Row) => Row;
++  toast: (m: string) => void;
++  go: (url: string) => void;
++  usePageReady: (ready: boolean) => void;
++  Loading: any;
++  Icon: any;
++  telegramShare: (roomId: string, text: string) => Promise<boolean>;
++};
++
++/* ------------------------------------------------------------ playback sync */
++
++/**
++ * Keeps the <video> element on the room clock and turns a controller's own
++ * play, pause and seek actions into room commands.
++ */
++export function usePartySync(ref: React.RefObject<HTMLVideoElement | null>, partyRef: React.MutableRefObject<PartyLink | undefined>) {
++  const [blocked, setBlocked] = state(false);
++  const engine = useMemo(() => {
++    let lastHard = 0, holdUntil = 0, seekTimer = 0, ownPause = false;
++    const target = (p: PartyLink, v: HTMLVideoElement) => {
++      const at = positionAt(p.play, p.now());
++      return Number.isFinite(v.duration) ? Math.min(at, v.duration) : at;
++    };
++    const wantsPlay = (p: PartyLink, v: HTMLVideoElement) =>
++      p.play.playing && p.now() >= p.play.at - 400 && !(Number.isFinite(v.duration) && target(p, v) >= v.duration - 0.3);
++    const apply = (force = false) => {
++      const p = partyRef.current, v = ref.current;
++      if (!p || !v || !p.connected || v.readyState < 1 || Date.now() < holdUntil) return;
++      const goal = target(p, v), drift = v.currentTime - goal;
++      if (!wantsPlay(p, v)) {
++        if (!v.paused) { ownPause = true; v.pause(); }
++        if (Math.abs(drift) > 0.35 && !v.seeking) v.currentTime = goal;
++        v.playbackRate = p.play.rate;
++        return;
++      }
++      if (v.paused && !v.ended)
++        v.play().then(() => setBlocked(false)).catch((e) => { if (e?.name === "NotAllowedError") setBlocked(true); });
++      // Large gaps jump; small ones are closed by a gentle change of speed.
++      // Hard jumps are spaced out so a slow connection is not restarted forever.
++      if (Math.abs(drift) > (force ? 0.8 : 2) && !v.seeking && (force || Date.now() - lastHard > 5000)) {
++        lastHard = Date.now();
++        v.currentTime = goal + (v.paused ? 0 : 0.15);
++        v.playbackRate = p.play.rate;
++      } else v.playbackRate = p.play.rate * (Math.abs(drift) > 0.35 && Math.abs(drift) <= 2 ? (drift > 0 ? 0.94 : 1.06) : 1);
++    };
++    const command = (type: string, pos?: number) => {
++      const p = partyRef.current, v = ref.current;
++      if (!p?.controls || !p.connected || !v) return;
++      // Until the server confirms, the old room state must not undo this action.
++      holdUntil = Date.now() + 1500;
++      p.send({ t: type, pos: pos ?? v.currentTime, media: currentMedia(v) });
++    };
++    const currentMedia = (v: HTMLVideoElement) => v.closest<HTMLElement>("[data-party-media]")?.dataset.partyMedia;
++    return {
++      apply,
++      confirmed: () => { holdUntil = 0; apply(true); },
++      ended: () => command("ended", ref.current?.duration),
++      // Scrubbing emits many values; only the settled position is sent.
++      seek: (pos: number) => {
++        if (!partyRef.current?.controls) return;
++        holdUntil = Date.now() + 900;
++        window.clearTimeout(seekTimer);
++        seekTimer = window.setTimeout(() => { command("seek", pos); }, 250);
++      },
++      unblock: () => {
++        setBlocked(false);
++        holdUntil = 0;
++        ref.current?.play().then(() => apply(true)).catch(() => setBlocked(true));
++      },
++      // Covers the player buttons, keyboard, picture-in-picture and media keys.
++      played: () => {
++        const p = partyRef.current;
++        if (!p) return;
++        if (!p.controls) return apply();
++        if (!p.play.playing) command("play");
++        else if (p.now() < p.play.at - 400) apply();
++      },
++      paused: () => {
++        const p = partyRef.current, v = ref.current;
++        // Pauses made while following the room are not commands.
++        if (ownPause) return void (ownPause = false);
++        // A hidden tab, a source change or the natural end is not a user pause.
++        if (!p || !v || document.hidden || v.ended || v.seeking || v.readyState < 2) return;
++        if (Number.isFinite(v.duration) && v.currentTime >= v.duration - 0.5) return;
++        if (!p.controls) return void window.setTimeout(() => apply(), 150);
++        if (p.play.playing && wantsPlay(p, v)) command("pause");
++      },
++      dispose: () => window.clearTimeout(seekTimer),
++    };
++  }, []);
++  const active = !!partyRef.current;
++  effect(() => {
++    const v = ref.current;
++    if (!active || !v) return;
++    const ready = () => engine.apply(false);
++    const visible = () => { if (!document.hidden) engine.apply(true); };
++    v.addEventListener("play", engine.played);
++    v.addEventListener("pause", engine.paused);
++    v.addEventListener("canplay", ready);
++    document.addEventListener("visibilitychange", visible);
++    const timer = window.setInterval(ready, 1000);
++    return () => {
++      v.removeEventListener("play", engine.played);
++      v.removeEventListener("pause", engine.paused);
++      v.removeEventListener("canplay", ready);
++      document.removeEventListener("visibilitychange", visible);
++      window.clearInterval(timer);
++      engine.dispose();
++    };
++  }, [active]);
++  const play = partyRef.current?.play, connected = partyRef.current?.connected;
++  effect(() => {
++    if (!active) return;
++    engine.confirmed();
++    // Start exactly when the countdown of a new episode finishes.
++    const wait = play && play.playing ? play.at - partyRef.current!.now() : 0;
++    if (wait <= 0) return;
++    const timer = window.setTimeout(() => engine.apply(true), wait + 30);
++    return () => window.clearTimeout(timer);
++  }, [play, connected]);
++  return Object.assign(engine, { blocked });
++}
++
++/* ----------------------------------------------------------- episode picker */
++
++const episodeName = (kit: Kit, x: Row) =>
++  x.movie ? kit.t("فیلم", "Movie", "فيلم")
++    : (Number(x.season) > 1 ? kit.t("فصل ", "Season ", "الموسم ") + x.season + " · " : "") + kit.t("قسمت ", "Episode ", "الحلقة ") + x.ep;
++
++/** One entry per episode, keeping every file of it so a preferred version works. */
++function episodesOf(kit: Kit, show: Row) {
++  const map = new Map<string, Row>();
++  for (const x of show.entries.filter((e: Row) => e.kind === "video").map(kit.unpack)) {
++    const key = x.season + ":" + x.ep;
++    if (!map.has(key)) map.set(key, x);
++  }
++  return [...map.values()].sort((a, b) => a.season - b.season || a.ep - b.ep);
++}
++
++function Picker({ kit, initialShow, current, action, onPick }: {
++  kit: Kit; initialShow?: string; current?: string; action: string; onPick: (mediaId: string) => void | Promise<void>;
++}) {
++  const { t, api } = kit;
++  const [query, setQuery] = state(""),
++    [shows, setShows] = state<Row[] | null>(null),
++    [showId, setShow] = state(initialShow || ""),
++    [show, setData] = state<Row | null>(null),
++    [chosen, choose] = state(current || ""),
++    [problem, fail] = state(""),
++    [working, busy] = state(false);
++  effect(() => {
++    let live = true;
++    const timer = window.setTimeout(() => {
++      api("list" + (query.trim() ? "?q=" + encodeURIComponent(query.trim()) : ""))
++        .then((rows) => { if (live) { setShows(rows); fail(""); } })
++        .catch((e) => { if (live) fail(e.message); });
++    }, query ? 300 : 0);
++    return () => { live = false; window.clearTimeout(timer); };
++  }, [query]);
++  effect(() => {
++    let live = true;
++    setData(null);
++    if (showId)
++      api("show?id=" + encodeURIComponent(showId))
++        .then((s) => { if (live) setData(s); })
++        .catch((e) => { if (live) { fail(e.message); setShow(""); } });
++    return () => { live = false; };
++  }, [showId]);
++  const episodes = useMemo(() => (show ? episodesOf(kit, show) : []), [show]);
++  // A preselected file may be another version of the episode shown in the list.
++  const selected = useMemo(() => {
++    const file = show?.entries.find((x: Row) => x.id === chosen);
++    return file ? episodes.find((x) => x.season === file.season && x.ep === file.ep)?.id : "";
++  }, [show, chosen, episodes]);
++  return (
++    <div className="party-picker">
++      {showId ? (
++        <>
++          <div className="party-picked">
++            <button onClick={() => { setShow(""); choose(""); }}>← {t("انیمهٔ دیگر", "Other title", "عنوان آخر")}</button>
++            {show && (
++              <>
++                {show.cover && <img src={show.cover} alt="" />}
++                <strong dir="auto">{show.title || show.name}</strong>
++              </>
++            )}
++          </div>
++          {!show ? <p className="party-muted">…</p> : !episodes.length ? (
++            <p className="party-muted">{t("قسمت قابل پخشی ندارد.", "No playable episodes.", "لا توجد حلقات.")}</p>
++          ) : (
++            <div className="party-episodes">
++              {episodes.map((x) => (
++                <button key={x.id} aria-pressed={selected === x.id} onClick={() => choose(x.id)}>
++                  {episodeName(kit, { ...x, movie: show.movie })}
++                </button>
++              ))}
++            </div>
++          )}
++          <button className="primary party-confirm" disabled={!selected || working} onClick={async () => {
++            busy(true);
++            try { await onPick(chosen); } catch (e: any) { kit.toast(e.message); } finally { busy(false); }
++          }}>
++            <kit.Icon name="play" /> {action}
++          </button>
++        </>
++      ) : (
++        <>
++          <input type="search" dir="auto" value={query} onChange={(e) => setQuery(e.target.value)} maxLength={80}
++            aria-label={t("جست‌وجوی انیمه", "Search anime", "ابحث عن أنمي")}
++            placeholder={t("جست‌وجو در انیمه‌های سایت…", "Search this site's anime…", "ابحث في أنمي الموقع…")} />
++          {problem && <p className="party-muted" role="alert">{problem}</p>}
++          {shows && !shows.length && <p className="party-muted">{t("چیزی پیدا نشد.", "Nothing found.", "لا نتائج.")}</p>}
++          <div className="party-shows">
++            {(shows || []).map((s) => (
++              <button key={s.id} onClick={() => { setShow(s.id); choose(""); }}>
++                {s.cover ? <img src={s.cover} alt="" loading="lazy" /> : <span className="party-noart" />}
++                <span dir="auto">{s.title || s.name}</span>
++              </button>
++            ))}
++          </div>
++        </>
++      )}
++    </div>
++  );
++}
++
++function Dialog({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
++  effect(() => {
++    const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
++    document.addEventListener("keydown", key);
++    return () => document.removeEventListener("keydown", key);
++  }, [close]);
++  return (
++    <div className="party-overlay" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
++      <div className="party-dialog" role="dialog" aria-modal="true" aria-label={title}>
++        <div className="party-dialog-head">
++          <h2>{title}</h2>
++          <button onClick={close} aria-label="✕">✕</button>
++        </div>
++        {children}
++      </div>
++    </div>
++  );
++}
++
++/* ------------------------------------------------------------------- lobby */
++
++function CreateScreen({ kit }: { kit: Kit }) {
++  const { t, api, go } = kit;
++  const query = new URLSearchParams(location.search);
++  const [mine, setMine] = state<Row | null | undefined>(undefined),
++    [link, setLink] = state("");
++  effect(() => { api("party/mine").then((r) => setMine(r.room)).catch(() => setMine(null)); }, []);
++  kit.usePageReady(mine !== undefined);
++  const create = async (media: string) => {
++    const { id } = await api("party/create", { media });
++    try { sessionStorage.setItem("okima:party-invite", id); } catch {}
++    go("/party/" + id);
++  };
++  return (
++    <section className="party-home" dir={kit.lang === "en" ? "ltr" : "rtl"}>
++      <div className="party-intro">
++        <h1>{t("تماشای گروهی", "Watch together", "مشاهدة جماعية")}</h1>
++        <p>{t("یک قسمت انتخاب کن، لینک را برای دوستانت بفرست و با هم ببینید. پخش، مکث و زیرنویس برای همه یکسان است.",
++          "Pick an episode, send the link to friends and watch in sync with live chat.",
++          "اختر حلقة وأرسل الرابط لأصدقائك وشاهدوا معًا مع دردشة مباشرة.")}</p>
++      </div>
++      {mine && (
++        <div className="party-card party-mine">
++          {mine.media.cover && <img src={mine.media.cover} alt="" />}
++          <div>
++            <small>{t("اتاق باز تو", "Your open room", "غرفتك المفتوحة")}</small>
++            <strong dir="auto">{mine.media.title}</strong>
++            <span>{episodeName(kit, mine.media)} · {mine.online} {t("نفر آنلاین", "online", "متصل")}</span>
++          </div>
++          <a className="primary" href={"/party/" + mine.id}>{t("بازگشت به اتاق", "Return", "العودة")}</a>
++        </div>
++      )}
++      <div className="party-card">
++        <h2>{t("ساخت اتاق جدید", "New room", "غرفة جديدة")}</h2>
++        {mine && <p className="party-muted">{t("با ساخت اتاق جدید، لینک اتاق قبلی منقضی می‌شود.", "A new room expires your previous link.", "إنشاء غرفة جديدة يلغي الرابط السابق.")}</p>}
++        <Picker kit={kit} initialShow={query.get("show") || ""} current={query.get("media") || ""}
++          action={t("ساخت اتاق", "Create room", "إنشاء الغرفة")} onPick={create} />
++      </div>
++      <form className="party-card party-join" onSubmit={(e) => {
++        e.preventDefault();
++        const id = link.match(/[A-Za-z0-9_-]{22}(?![A-Za-z0-9_-])/)?.[0];
++        if (id) go("/party/" + id);
++        else kit.toast(t("لینک دعوت معتبر نیست.", "Invalid invite link.", "رابط غير صالح."));
++      }}>
++        <h2>{t("دعوت شده‌ای؟", "Been invited?", "هل تلقيت دعوة؟")}</h2>
++        <input dir="ltr" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://…/party/…"
++          aria-label={t("لینک دعوت", "Invite link", "رابط الدعوة")} />
++        <button>{t("ورود", "Open", "فتح")}</button>
++      </form>
++    </section>
++  );
++}
++
++function Notice({ kit, title, text }: { kit: Kit; title: string; text: string }) {
++  kit.usePageReady(true);
++  return (
++    <section className="party-invite" dir={kit.lang === "en" ? "ltr" : "rtl"}>
++      <div className="party-card">
++        <h1>{title}</h1>
++        <p>{text}</p>
++        <a className="primary" href="/party">{kit.t("ساخت اتاق خودم", "Create my own room", "إنشاء غرفتي")}</a>
++        <a href="/">{kit.t("صفحهٔ اصلی", "Home", "الرئيسية")}</a>
++      </div>
++    </section>
++  );
++}
++
++const endings = (kit: Kit): Record<string, [string, string]> => {
++  const { t } = kit;
++  return {
++    closed: [t("اتاق بسته شد", "Room closed", "أُغلقت الغرفة"), t("میزبان اتاق را بست و لینک منقضی شد.", "The host closed the room and the link expired.", "أغلق المضيف الغرفة وانتهى الرابط.")],
++    expired: [t("لینک منقضی شده", "Link expired", "انتهى الرابط"), t("این اتاق دیگر وجود ندارد.", "This room no longer exists.", "هذه الغرفة لم تعد موجودة.")],
++    kicked: [t("از اتاق حذف شدی", "You were removed", "تمت إزالتك"), t("میزبان دسترسی تو به این اتاق را برداشت.", "The host removed you from this room.", "أزالك المضيف من هذه الغرفة.")],
++    locked: [t("اتاق قفل است", "Room is locked", "الغرفة مقفلة"), t("میزبان ورود افراد جدید را بسته است.", "The host is not accepting new people.", "المضيف لا يقبل أعضاء جدد.")],
++    full: [t("اتاق پر است", "Room is full", "الغرفة ممتلئة"), t("ظرفیت اتاق تکمیل شده است.", "This room has reached capacity.", "اكتملت سعة الغرفة.")],
++    replaced: [t("اتصال منتقل شد", "Connection moved", "انتقل الاتصال"), t("این اتاق در تب‌های زیادی باز شده است.", "This room is open in too many tabs.", "الغرفة مفتوحة في علامات كثيرة.")],
++    "signed-out": [t("نشست تمام شد", "Signed out", "انتهت الجلسة"), t("دوباره وارد حساب شو.", "Please sign in again.", "سجّل الدخول مجددًا.")],
++  };
++};
++
++/* -------------------------------------------------------------------- room */
++
++function Avatar({ room, pid, name }: { room: string; pid: string; name: string }) {
++  const [bad, setBad] = state(false);
++  const hue = parseInt(pid.slice(0, 4), 16) % 360;
++  return (
++    <span className="party-avatar" style={{ background: `hsl(${hue} 45% 32%)` }} aria-hidden="true">
++      {bad ? (name || "?").slice(0, 1) : <img src={"/api/party/avatar?id=" + room + "&u=" + pid} alt="" onError={() => setBad(true)} />}
++    </span>
++  );
++}
++
++function useRoom(id: string, joined: boolean, onEnd: (reason: string) => void) {
++  const [room, setRoom] = state<Row | null>(null),
++    [you, setYou] = state<Row | null>(null),
++    [chat, setChat] = state<Row[]>([]),
++    [members, setMembers] = state<Row[]>([]),
++    [banned, setBanned] = state<Row[]>([]),
++    [connected, setConnected] = state(false),
++    [event, setEvent] = state<Row | null>(null);
++  const socket = useRef<WebSocket | null>(null),
++    offset = useRef(0),
++    pid = useRef(""),
++    viewPatch = useRef<View>({}),
++    viewTimer = useRef(0),
++    media = useRef("");
++  const send = useRef((message: Row) => {
++    if (socket.current?.readyState === 1) socket.current.send(JSON.stringify(message));
++  }).current;
++  effect(() => {
++    if (!joined) return;
++    let live = true, attempts = 0, retry = 0, ping = 0, lastPong = 0;
++    const open = () => {
++      if (!live) return;
++      const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/party/socket?id=" + id);
++      socket.current = ws;
++      ws.onmessage = (e) => {
++        let m: Row;
++        try { m = JSON.parse(e.data); } catch { return; }
++        if (m.t === "welcome") {
++          attempts = 0;
++          lastPong = Date.now();
++          offset.current = m.now - Date.now();
++          pid.current = m.you.pid;
++          media.current = m.room.media.id;
++          setYou(m.you); setRoom(m.room); setChat(m.chat); setConnected(true);
++          ws.send(JSON.stringify({ t: "ping", c: Date.now() }));
++        } else if (m.t === "pong") {
++          lastPong = Date.now();
++          offset.current = m.s - (m.c + Date.now()) / 2;
++        } else if (m.t === "state") {
++          if (m.media === media.current) setRoom((r) => r && { ...r, play: m.play });
++          if (m.action && m.by !== pid.current) setEvent({ ...m, key: Math.random() });
++        } else if (m.t === "media") {
++          media.current = m.media.id;
++          setRoom((r) => r && { ...r, media: m.media, play: m.play, view: m.view });
++        } else if (m.t === "view") {
++          // My own change is already applied; an echo could undo a newer one.
++          if (m.by !== pid.current) setRoom((r) => r && { ...r, view: m.view });
++        } else if (m.t === "settings") setRoom((r) => r && { ...r, settings: m.settings });
++        else if (m.t === "chat") setChat((c) => [...c.slice(-99), m.m]);
++        else if (m.t === "deleted") setChat((c) => c.filter((x) => x.id !== m.id));
++        else if (m.t === "members") { setMembers(m.list); if (m.banned) setBanned(m.banned); }
++        else if (m.t === "react") setEvent({ ...m, key: Math.random() });
++        else if (m.t === "error") setEvent({ t: "error", code: m.code, key: Math.random() });
++        else if (m.t === "kicked") { live = false; onEnd("kicked"); }
++        else if (m.t === "closed") { live = false; onEnd(m.reason === "expired" ? "expired" : "closed"); }
++        else if (m.t === "refused") { live = false; onEnd(m.reason); }
++      };
++      ws.onclose = (e) => {
++        if (socket.current === ws) setConnected(false);
++        if (!live) return;
++        const final: Record<number, string> = { 4001: "kicked", 4002: "closed", 4004: "full", 4005: "locked", 4006: "replaced" };
++        if (final[e.code]) { live = false; return onEnd(final[e.code]); }
++        attempts++;
++        // A failed handshake hides the reason; ask over HTTP before retrying.
++        fetch("/api/party/info?id=" + id, { cache: "no-store" }).then(async (r) => {
++          if (!live) return;
++          const info: Row = await r.json().catch(() => ({}));
++          if (r.status === 404) { live = false; onEnd("expired"); }
++          else if (r.status === 401) { live = false; onEnd("signed-out"); }
++          else if (info.banned) { live = false; onEnd("kicked"); }
++        }).catch(() => {});
++        retry = window.setTimeout(open, Math.min(10000, 500 * 2 ** Math.min(attempts, 5)));
++      };
++    };
++    open();
++    ping = window.setInterval(() => {
++      // A silently dead mobile connection is closed so it can be reopened.
++      if (socket.current?.readyState === 1 && Date.now() - lastPong > 50000) socket.current.close();
++      else send({ t: "ping", c: Date.now() });
++    }, 20000);
++    const wake = () => { if (!document.hidden) { send({ t: "ping", c: Date.now() }); send({ t: "sync" }); } };
++    document.addEventListener("visibilitychange", wake);
++    return () => {
++      live = false;
++      window.clearTimeout(retry);
++      window.clearInterval(ping);
++      window.clearTimeout(viewTimer.current);
++      document.removeEventListener("visibilitychange", wake);
++      socket.current?.close(1000);
++    };
++  }, [id, joined]);
++  const publish = useRef((patch: View) => {
++    setRoom((r) => r && { ...r, view: { ...(r.view || {}), ...patch } });
++    Object.assign(viewPatch.current, patch);
++    window.clearTimeout(viewTimer.current);
++    viewTimer.current = window.setTimeout(() => {
++      send({ t: "view", media: media.current, patch: viewPatch.current });
++      viewPatch.current = {};
++    }, 200);
++  }).current;
++  const uploadSub = useRef(async (kit: Kit, name: string, cues: Shared["cues"], done: (v: number) => void) => {
++    const file = media.current;
++    const r = await fetch("/api/party/subtitle?id=" + id, {
++      method: "POST", headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({ media: file, name, cues: cues.map((c) => ({ ...c, text: c.text.slice(0, 600) })) }),
++    });
++    if (!r.ok) return kit.toast(r.status === 413 || r.status === 400
++      ? kit.t("این زیرنویس برای اشتراک خیلی بزرگ است.", "This subtitle is too large to share.", "ملف الترجمة كبير جدًا.")
++      : kit.t("اشتراک زیرنویس انجام نشد.", "Could not share subtitles.", "تعذرت مشاركة الترجمة."));
++    const { v } = await r.json() as Row;
++    done(v);
++    setRoom((x) => x && media.current === file ? { ...x, view: { ...(x.view || {}), subOn: true, sub: { type: "upload", value: String(v), name } } } : x);
++    kit.toast(kit.t("زیرنویس برای همه نمایش داده شد.", "Subtitles shared with everyone.", "تمت مشاركة الترجمة."));
++  }).current;
++  const now = useRef(() => Date.now() + offset.current).current;
++  return { room, you, chat, members, banned, connected, event, send, publish, uploadSub, now };
++}
++
++function Room({ kit, id, onEnd }: { kit: Kit; id: string; onEnd: (reason: string) => void }) {
++  const { t, api, Watch } = kit;
++  const r = useRoom(id, true, onEnd);
++  const { room, you, chat, members, banned, connected, event, send } = r;
++  const [show, setShow] = state<Row | null>(null),
++    [tab, setTab] = state<"chat" | "people" | "room">("chat"),
++    [invite, setInvite] = state(() => { try { return sessionStorage.getItem("okima:party-invite") === id; } catch { return false; } }),
++    [picker, setPicker] = state(false),
++    [closing, setClosing] = state(false),
++    [ownQuality, setOwnQuality] = state(false),
++    [localFile, chooseLocal] = state(""),
++    [draft, setDraft] = state(""),
++    [unread, setUnread] = state(0),
++    [bubbles, setBubbles] = state<Row[]>([]),
++    [floats, setFloats] = state<Row[]>([]),
++    [clock, tick] = state(0);
++  const feed = useRef<HTMLDivElement>(null),
++    seen = useRef(0);
++  const closeInvite = React.useCallback(() => { setInvite(false); try { sessionStorage.removeItem("okima:party-invite"); } catch {} }, []);
++  const closePicker = React.useCallback(() => setPicker(false), []);
++  const closeConfirm = React.useCallback(() => setClosing(false), []);
++  kit.usePageReady(!!room);
++  const showId = room?.media.show, mediaId = room?.media.id;
++  effect(() => {
++    if (!showId) return;
++    let live = true, timer = 0;
++    const load = () => api("show?id=" + encodeURIComponent(showId))
++      .then((s) => { if (live) setShow(s); })
++      .catch(() => { if (live) timer = window.setTimeout(load, 3000); });
++    load();
++    return () => { live = false; window.clearTimeout(timer); };
++  }, [showId, mediaId]);
++  effect(() => chooseLocal(""), [mediaId]);
++  // Re-render while an episode countdown is running.
++  const countdown = room?.play.playing && room.play.at - r.now() > 400 ? Math.ceil((room.play.at - r.now()) / 1000) : 0;
++  effect(() => {
++    if (countdown <= 0) return;
++    const timer = window.setTimeout(() => tick(clock + 1), 250);
++    return () => window.clearTimeout(timer);
++  }, [countdown, clock]);
++  effect(() => {
++    const last = chat[chat.length - 1];
++    if (!last) return;
++    const box = feed.current;
++    if (box && (box.scrollHeight - box.scrollTop - box.clientHeight < 140 || last.pid === you?.pid || !seen.current)) box.scrollTop = box.scrollHeight;
++    if (seen.current && last.id > seen.current && !last.sys && last.pid !== you?.pid) {
++      if (tab !== "chat") setUnread((n) => n + 1);
++      setBubbles((b) => [...b.slice(-2), last]);
++      window.setTimeout(() => setBubbles((b) => b.filter((x) => x.id !== last.id)), 6000);
++    }
++    seen.current = Math.max(seen.current, last.id);
++  }, [chat]);
++  effect(() => { if (tab === "chat") { setUnread(0); if (feed.current) feed.current.scrollTop = feed.current.scrollHeight; } }, [tab]);
++  effect(() => {
++    if (!event) return;
++    if (event.t === "react") {
++      const item = { key: event.key, e: event.e, name: event.name, x: 8 + Math.random() * 40 };
++      setFloats((f) => [...f.slice(-14), item]);
++      window.setTimeout(() => setFloats((f) => f.filter((x) => x.key !== item.key)), 2600);
++    } else if (event.t === "error") {
++      kit.toast(event.code === "slow" ? t("کمی آهسته‌تر.", "Slow down a little.", "تمهّل قليلًا.")
++        : event.code === "chat-off" ? t("میزبان گفتگو را بسته است.", "The host turned chat off.", "أوقف المضيف الدردشة.")
++        : event.code === "media" ? t("این قسمت قابل پخش نیست.", "That episode can't be played.", "تعذر تشغيل الحلقة.")
++        : t("فقط میزبان می‌تواند.", "Only the host can do that.", "للمضيف فقط."));
++    } else {
++      const verb = ({ play: t("پخش کرد", "started playback", "شغّل"), pause: t("متوقف کرد", "paused", "أوقف مؤقتًا"),
++        seek: t("جابه‌جا کرد", "jumped", "قدّم"), rate: t("سرعت را تغییر داد", "changed speed", "غيّر السرعة") } as Row)[event.action];
++      if (verb) kit.toast((event.name || t("عضو", "Member", "عضو")) + " " + verb);
++    }
++  }, [event?.key]);
++
++  const list = useMemo(() => (show && show.id === showId ? show.entries.filter((x: Row) => x.kind === "video").map(kit.unpack) : []), [show, showId]);
++  const roomFile = list.find((x: Row) => x.id === mediaId);
++  const file = (ownQuality && room?.settings.control !== "all" && !you?.host && list.find((x: Row) => x.id === localFile && x.season === roomFile?.season && x.ep === roomFile?.ep)) || roomFile;
++  const sorted = useMemo(() => (show ? episodesOf(kit, show) : []), [show]);
++  const nextEpisode = roomFile && sorted.find((x) => x.season > roomFile.season || (x.season === roomFile.season && x.ep > roomFile.ep));
++  const displayName = (x: Row) => x.name || t("عضو ", "Member ", "عضو ") + String(x.pid).slice(0, 4);
++
++  if (!room || !you) return <div className="party-wait" role="status">{t("در حال ورود به اتاق…", "Joining the room…", "جارٍ الانضمام…")}</div>;
++  const isHost = !!you.host, controls = isHost || room.settings.control === "all";
++  const media = room.media;
++  const systemText = (m: Row) => {
++    const name = displayName(m);
++    if (m.sys === "join") return name + " " + t("وارد اتاق شد", "joined", "انضم");
++    if (m.sys === "kick") return name + " " + t("از اتاق حذف شد", "was removed", "تمت إزالته");
++    if (m.sys === "subtitle") return name + " " + t("زیرنویس اضافه کرد", "added subtitles", "أضاف ترجمة");
++    return t("در حال پخش: ", "Now playing: ", "يُعرض الآن: ") + m.title + " · " + episodeName(kit, m);
++  };
++  const overlay = (
++    <>
++      <div className="party-bubbles" aria-hidden="true">
++        {bubbles.map((m) => <p key={m.id} dir="auto"><b>{displayName(m)}</b> {m.text}</p>)}
++      </div>
++      <div className="party-floats" aria-hidden="true">
++        {floats.map((f) => <span key={f.key} style={{ left: f.x + "%" }}>{f.e}</span>)}
++      </div>
++      {countdown > 0 && <div className="party-count" role="status">{countdown}</div>}
++      {!connected && <div className="party-count party-reconnect" role="status">{t("در حال اتصال دوباره…", "Reconnecting…", "إعادة الاتصال…")}</div>}
++    </>
++  );
++  const link: PartyLink = {
++    pid: you.pid, isHost, controls, connected, play: room.play, view: room.view, ownQuality, overlay,
++    now: r.now, send, publish: r.publish,
++    uploadSub: (name, cues, done) => r.uploadSub(kit, name, cues, done),
++    fetchSub: async () => {
++      const res = await fetch("/api/party/subtitle?id=" + id, { cache: "no-store" });
++      if (!res.ok) throw Error("subtitle");
++      return res.json() as Promise<Shared>;
++    },
++    setOwnQuality: (v) => { setOwnQuality(v); if (!v) chooseLocal(""); },
++    chooseLocal,
++  };
++  const url = location.origin + "/party/" + id;
++  const inviteText = t("بیا با هم ببینیم: ", "Watch with me: ", "شاهد معي: ") + media.title + " · " + episodeName(kit, media);
++  const copy = async () => {
++    try { await navigator.clipboard.writeText(url); kit.toast(t("لینک دعوت کپی شد.", "Invite link copied.", "تم نسخ الرابط.")); }
++    catch { window.prompt(t("کپی لینک", "Copy link", "انسخ الرابط"), url); }
++  };
++  const share = async () => {
++    try {
++      if (await kit.telegramShare(id, inviteText)) return;
++      if (navigator.share) await navigator.share({ title: "Okima", text: inviteText, url });
++      else await copy();
++    } catch (e: any) { if (e?.name !== "AbortError") await copy(); }
++  };
++  return (
++    <div className="party-room" dir={kit.lang === "en" ? "ltr" : "rtl"}>
++      <div className="party-bar">
++        <div className="party-title">
++          <i className={connected ? "on" : ""} />
++          <div>
++            <h1 dir="auto">{media.title}</h1>
++            <small>{episodeName(kit, media)} · {isHost ? t("تو میزبانی", "You are the host", "أنت المضيف") : controls ? t("همه کنترل دارند", "Everyone controls", "الجميع يتحكم") : t("میزبان کنترل می‌کند", "Host controls", "المضيف يتحكم")}</small>
++          </div>
++        </div>
++        <div className="party-actions">
++          <button className="primary" onClick={() => setInvite(true)}>＋ {t("دعوت", "Invite", "دعوة")}</button>
++          {isHost && <button onClick={() => setPicker(true)}>{t("تغییر قسمت", "Change episode", "تغيير الحلقة")}</button>}
++          {isHost
++            ? <button className="party-danger" onClick={() => setClosing(true)}>{t("بستن اتاق", "Close room", "إغلاق الغرفة")}</button>
++            : <a className="party-danger" href="/party">{t("خروج", "Leave", "مغادرة")}</a>}
++        </div>
++      </div>
++
++      <div className="party-main">
++        <section className="party-video" data-party-media={media.id}>
++          {file && show ? <Watch key={file.id} s={show} m={file} list={list} party={link} />
++            : <div className="party-wait">{t("در حال آماده‌سازی ویدیو…", "Preparing video…", "جارٍ تجهيز الفيديو…")}</div>}
++          <div className="party-reactions" dir="ltr">
++            {["❤️", "😂", "😮", "😢", "🔥", "👏"].map((e) => (
++              <button key={e} onClick={() => send({ t: "react", e })} aria-label={e}>{e}</button>
++            ))}
++          </div>
++          {room.play.ended && (
++            <div className="party-card party-ended" role="status">
++              <strong>{t("این قسمت تمام شد", "Episode finished", "انتهت الحلقة")}</strong>
++              {isHost ? (
++                <div className="party-actions">
++                  {nextEpisode && (
++                    <button className="primary" onClick={() => send({ t: "media", id: nextEpisode.id })}>
++                      <kit.Icon name="play" /> {t("پخش بعدی: ", "Play next: ", "التالي: ")}{episodeName(kit, { ...nextEpisode, movie: media.movie })}
++                    </button>
++                  )}
++                  <button onClick={() => setPicker(true)}>{t("جست‌وجوی قسمت یا انیمهٔ دیگر", "Search another", "ابحث عن آخر")}</button>
++                  <button className="party-danger" onClick={() => setClosing(true)}>{t("بستن اتاق", "Close room", "إغلاق الغرفة")}</button>
++                </div>
++              ) : <span className="party-muted">{t("منتظر انتخاب میزبان باش…", "Waiting for the host…", "بانتظار المضيف…")}</span>}
++            </div>
++          )}
++        </section>
++
++        <aside className="party-side">
++          <div className="party-tabs" role="tablist">
++            <button role="tab" aria-selected={tab === "chat"} onClick={() => setTab("chat")}>{t("گفتگو", "Chat", "الدردشة")}{unread > 0 && <em>{unread}</em>}</button>
++            <button role="tab" aria-selected={tab === "people"} onClick={() => setTab("people")}>{t("اعضا", "People", "الأعضاء")} <span>{members.length}</span></button>
++            {isHost && <button role="tab" aria-selected={tab === "room"} onClick={() => setTab("room")}>{t("مدیریت", "Manage", "الإدارة")}</button>}
++          </div>
++          <div className="party-feed" ref={feed} hidden={tab !== "chat"} aria-live="polite">
++            {!chat.length && <p className="party-muted">{t("هنوز پیامی نیست. سلام کن! 👋", "No messages yet. Say hi! 👋", "لا رسائل بعد. ألقِ التحية! 👋")}</p>}
++            {chat.map((m) => m.sys ? <p key={m.id} className="party-system" dir="auto">{systemText(m)}</p> : (
++              <article key={m.id} className={m.pid === you.pid ? "mine" : ""}>
++                <Avatar room={id} pid={m.pid} name={displayName(m)} />
++                <div>
++                  <small><b dir="auto">{displayName(m)}</b>{m.host && " 👑"} <time>{new Date(m.at).toLocaleTimeString(kit.lang === "fa" ? "fa-IR" : kit.lang, { hour: "2-digit", minute: "2-digit" })}</time></small>
++                  <p dir="auto">{m.text}</p>
++                </div>
++                {isHost && <button className="party-remove" aria-label={t("حذف پیام", "Delete message", "حذف الرسالة")} onClick={() => send({ t: "delete", id: m.id })}>✕</button>}
++              </article>
++            ))}
++          </div>
++          {tab === "chat" && (
++            <form className="party-compose" onSubmit={(e) => {
++              e.preventDefault();
++              if (!draft.trim() || !connected) return;
++              send({ t: "chat", text: draft.trim() });
++              setDraft("");
++            }}>
++              <input value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={500} dir="auto" autoComplete="off" enterKeyHint="send"
++                disabled={!room.settings.chat && !isHost}
++                placeholder={room.settings.chat || isHost ? t("پیام بنویس…", "Message…", "اكتب رسالة…") : t("گفتگو بسته است", "Chat is off", "الدردشة متوقفة")}
++                aria-label={t("پیام", "Message", "رسالة")} />
++              <button className="primary" disabled={!connected || !draft.trim()}>{t("ارسال", "Send", "إرسال")}</button>
++            </form>
++          )}
++          {tab === "people" && (
++            <div className="party-people">
++              {members.map((x) => (
++                <div key={x.pid}>
++                  <Avatar room={id} pid={x.pid} name={displayName(x)} />
++                  <span dir="auto">{displayName(x)}{x.pid === you.pid && " (" + t("تو", "you", "أنت") + ")"}</span>
++                  {x.host ? <em>👑 {t("میزبان", "Host", "المضيف")}</em>
++                    : isHost && <button className="party-danger" onClick={() => send({ t: "kick", pid: x.pid })}>{t("اخراج", "Kick", "طرد")}</button>}
++                </div>
++              ))}
++              {isHost && banned.length > 0 && (
++                <>
++                  <h3>{t("اخراج‌شده‌ها", "Removed", "المطرودون")}</h3>
++                  {banned.map((x) => (
++                    <div key={x.pid}>
++                      <span dir="auto">{displayName(x)}</span>
++                      <button onClick={() => send({ t: "unban", pid: x.pid })}>{t("اجازهٔ ورود", "Allow back", "السماح")}</button>
++                    </div>
++                  ))}
++                </>
++              )}
++            </div>
++          )}
++          {tab === "room" && isHost && (
++            <div className="party-manage">
++              <label className="party-check">
++                <input type="checkbox" checked={room.settings.control === "all"} onChange={(e) => send({ t: "settings", control: e.target.checked ? "all" : "host" })} />
++                {t("همه بتوانند پخش و مکث کنند", "Everyone can control playback", "يمكن للجميع التحكم")}
++              </label>
++              <label className="party-check">
++                <input type="checkbox" checked={room.settings.locked} onChange={(e) => send({ t: "settings", locked: e.target.checked })} />
++                {t("قفل اتاق (فرد جدید وارد نشود)", "Lock room (no newcomers)", "قفل الغرفة")}
++              </label>
++              <label className="party-check">
++                <input type="checkbox" checked={room.settings.chat} onChange={(e) => send({ t: "settings", chat: e.target.checked })} />
++                {t("اعضا بتوانند پیام بدهند", "Members can chat", "يمكن للأعضاء الدردشة")}
++              </label>
++              <p className="party-muted">{t("لینک تا ", "The link expires at ", "ينتهي الرابط في ")}{new Date(room.expires).toLocaleString(kit.lang === "fa" ? "fa-IR" : kit.lang, { weekday: "short", hour: "2-digit", minute: "2-digit" })}{t(" یا تا بستن اتاق معتبر است.", " or when you close the room.", " أو عند إغلاق الغرفة.")}</p>
++              <button className="party-danger" onClick={() => setClosing(true)}>{t("بستن اتاق و باطل کردن لینک", "Close room and expire link", "إغلاق الغرفة وإلغاء الرابط")}</button>
++            </div>
++          )}
++        </aside>
++      </div>
++
++      {invite && (
++        <Dialog title={t("دعوت دوستان", "Invite friends", "دعوة الأصدقاء")} close={closeInvite}>
++          <p className="party-muted">{t("هر کسی این لینک را داشته باشد و دعوت را قبول کند وارد اتاق می‌شود.", "Anyone with this link who accepts can join.", "يمكن لمن يملك الرابط الانضمام.")}</p>
++          <input className="party-link" readOnly dir="ltr" value={url} onFocus={(e) => e.target.select()} aria-label={t("لینک دعوت", "Invite link", "رابط الدعوة")} />
++          <div className="party-actions">
++            <button className="primary" onClick={copy}>{t("کپی لینک", "Copy link", "نسخ")}</button>
++            <button onClick={share}>{t("ارسال…", "Share…", "مشاركة…")}</button>
++            <a href={"https://t.me/share/url?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent(inviteText)} target="_blank" rel="noopener noreferrer">Telegram</a>
++          </div>
++        </Dialog>
++      )}
++      {picker && isHost && (
++        <Dialog title={t("انتخاب قسمت بعدی", "Choose what's next", "اختر التالي")} close={closePicker}>
++          <Picker kit={kit} initialShow={media.show} current={nextEpisode?.id || media.id}
++            action={t("پخش برای همه", "Play for everyone", "تشغيل للجميع")}
++            onPick={(next) => { send({ t: "media", id: next }); setPicker(false); }} />
++        </Dialog>
++      )}
++      {closing && (
++        <Dialog title={t("اتاق بسته شود؟", "Close this room?", "إغلاق الغرفة؟")} close={closeConfirm}>
++          <p>{t("همهٔ اعضا خارج می‌شوند و لینک دعوت برای همیشه منقضی می‌شود.", "Everyone leaves and the link expires for good.", "سيغادر الجميع وينتهي الرابط.")}</p>
++          <div className="party-actions">
++            <button className="party-danger" onClick={() => send({ t: "close" })}>{t("بله، ببند", "Yes, close", "نعم، أغلق")}</button>
++            <button onClick={closeConfirm}>{t("انصراف", "Cancel", "إلغاء")}</button>
++          </div>
++        </Dialog>
++      )}
++    </div>
++  );
++}
++
++/** Invitation screen: nobody enters (or starts audio) without accepting. */
++function Invitation({ kit, id }: { kit: Kit; id: string }) {
++  const { t } = kit;
++  const [info, setInfo] = state<Row | null>(null),
++    [joined, join] = state(false),
++    [ended, end] = state("");
++  effect(() => {
++    let live = true;
++    fetch("/api/party/info?id=" + encodeURIComponent(id), { cache: "no-store" })
++      .then(async (r) => {
++        const data: Row = await r.json().catch(() => ({}));
++        if (!live) return;
++        if (r.status === 404) end("expired");
++        else if (!r.ok) setInfo({ failure: t("دریافت دعوت‌نامه ناموفق بود.", "Could not load the invitation.", "تعذر تحميل الدعوة."), retry: () => location.reload() });
++        else if (data.banned) end("kicked");
++        else if (data.locked) end("locked");
++        else if (data.full) end("full");
++        else setInfo(data);
++      })
++      .catch(() => { if (live) setInfo({ failure: t("ارتباط با سرور برقرار نشد.", "Could not connect.", "تعذر الاتصال."), retry: () => location.reload() }); });
++    return () => { live = false; };
++  }, [id]);
++  kit.usePageReady(!!info);
++  if (ended) {
++    const [title, text] = endings(kit)[ended] || endings(kit).closed;
++    return <Notice kit={kit} title={title} text={text} />;
++  }
++  if (!info || info.failure) return <kit.Loading v={info} />;
++  if (joined) return <Room kit={kit} id={id} onEnd={end} />;
++  return (
++    <section className="party-invite" dir={kit.lang === "en" ? "ltr" : "rtl"}>
++      <div className="party-card">
++        {info.media.cover && <img src={info.media.cover} alt="" />}
++        <small>{info.isHost ? t("اتاق تو آماده است", "Your room is ready", "غرفتك جاهزة")
++          : (info.host || t("یک دوست", "A friend", "صديق")) + " " + t("تو را به تماشای گروهی دعوت کرده", "invited you to watch together", "يدعوك للمشاهدة معًا")}</small>
++        <h1 dir="auto">{info.media.title}</h1>
++        <p>{episodeName(kit, info.media)} · {info.online} {t("نفر آنلاین", "online", "متصل")}</p>
++        <button className="primary" onClick={() => join(true)}>
++          <kit.Icon name="play" /> {info.isHost ? t("ورود به اتاق", "Enter room", "دخول الغرفة") : t("قبول دعوت و ورود", "Accept and join", "قبول الدعوة")}
++        </button>
++        <a href={info.isHost ? "/party" : "/"}>{info.isHost ? t("بازگشت", "Back", "رجوع") : t("رد کردن", "Decline", "رفض")}</a>
++      </div>
++    </section>
++  );
++}
++
++export default function PartyPage({ id, kit }: { id: string; kit: Kit }) {
++  return id ? <Invitation kit={kit} id={id} /> : <CreateScreen kit={kit} />;
++}
+diff --git a/schema.sql b/schema.sql
+index 12fb417..e5712b2 100644
+--- a/schema.sql
++++ b/schema.sql
+@@ -46,3 +46,5 @@ CREATE TABLE IF NOT EXISTS dir_scan(id TEXT PRIMARY KEY,root TEXT,stamp INTEGER)
+ CREATE INDEX IF NOT EXISTS dir_scan_root ON dir_scan(root,stamp);
+ DELETE FROM seen WHERE NOT EXISTS(SELECT 1 FROM media WHERE media.id=seen.media);
+ DELETE FROM downloads WHERE NOT EXISTS(SELECT 1 FROM media WHERE media.id=downloads.media);
++-- Open watch-party links. The room itself lives in the WatchRoom Durable Object.
++CREATE TABLE IF NOT EXISTS watch_rooms(id TEXT PRIMARY KEY, host TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
+diff --git a/telegram-client.ts b/telegram-client.ts
+index cb3170f..4944ec7 100644
+--- a/telegram-client.ts
++++ b/telegram-client.ts
+@@ -73,15 +73,17 @@ export function miniStartPath(param="",query=location.search){
+   const q=new URLSearchParams(query),show=q.get("show")||"";
+   if(allowed(show))return "/anime/"+show;
+   if(param.startsWith("show_")&&allowed(param.slice(5)))return "/anime/"+param.slice(5);
++  // Watch-party invitations carry only the unguessable room identifier.
++  if(/^party_[A-Za-z0-9_-]{22}$/.test(param))return "/party/"+param.slice(6);
+   return "/";
+ }
+ export function rememberMiniPath(path:string){
+-  if(path==="/" || /^\/anime\/[a-zA-Z0-9-]{1,80}$/.test(path) || /^\/watch\/[a-zA-Z0-9-]{1,80}\/[a-zA-Z0-9-]{1,80}$/.test(path))save("okima-mini-target",path);
++  if(path==="/" || /^\/party\/[A-Za-z0-9_-]{22}$/.test(path) || /^\/anime\/[a-zA-Z0-9-]{1,80}$/.test(path) || /^\/watch\/[a-zA-Z0-9-]{1,80}\/[a-zA-Z0-9-]{1,80}$/.test(path))save("okima-mini-target",path);
+ }
+ export function takeMiniPath(){
+   const path=read("okima-mini-target");
+   save("okima-mini-target","");
+-  return /^\/(?:anime\/[a-zA-Z0-9-]{1,80}|watch\/[a-zA-Z0-9-]{1,80}\/[a-zA-Z0-9-]{1,80})$/.test(path)?path:"/";
++  return /^\/(?:party\/[A-Za-z0-9_-]{22}|anime\/[a-zA-Z0-9-]{1,80}|watch\/[a-zA-Z0-9-]{1,80}\/[a-zA-Z0-9-]{1,80})$/.test(path)?path:"/";
+ }
+ export async function miniLogout(){
+   markMiniSignedOut();
+diff --git a/tests/party-browser.test.mjs b/tests/party-browser.test.mjs
+new file mode 100644
+index 0000000..ed0dfef
+--- /dev/null
++++ b/tests/party-browser.test.mjs
+@@ -0,0 +1,239 @@
++// End to end: real browsers, real player, real Durable Object. Only Google Drive
++// is replaced by the small local test video.
++import { test, before, after } from "node:test";
++import assert from "node:assert/strict";
++import { readFileSync, existsSync, mkdirSync } from "node:fs";
++import { createHash } from "node:crypto";
++import { build } from "esbuild";
++import { Miniflare, convertV4MiniflareOptions, Response } from "miniflare";
++import { chromium } from "playwright";
++
++const port = 8797, origin = "http://localhost:" + port;
++const shots = process.env.PARTY_SHOTS;
++let mf, browser, host, sara, reza, errors = [];
++const srt = "1\n00:00:00,000 --> 00:10:00,000\nزیرنویس سرور برای همه\n";
++
++before(async () => {
++  const bundle = await build({ entryPoints: ["worker.mjs"], write: false, format: "esm", bundle: true });
++  const video = readFileSync("tests/demo.webm");
++  const types = { html: "text/html", css: "text/css", js: "application/javascript", png: "image/png", woff2: "font/woff2", webp: "image/webp", webmanifest: "application/manifest+json" };
++  mf = new Miniflare(convertV4MiniflareOptions({
++    modules: true,
++    script: bundle.outputFiles[0].text,
++    host: "localhost",
++    port,
++    d1Databases: ["DB"],
++    durableObjects: { ROOMS: { className: "WatchRoom", useSQLite: true } },
++    compatibilityDate: "2025-12-01",
++    bindings: { ORIGIN: origin, FOLDER_ID: "demo01", MEMBERS_ONLY: "off", DRIVE_REFRESH: "x", GOOGLE_ID: "x", GOOGLE_SECRET: "x" },
++    serviceBindings: {
++      ASSETS: async (request) => {
++        const path = new URL(request.url).pathname;
++        const file = path.includes(".") && existsSync("dist" + path) ? "dist" + path : "dist/index.html";
++        return new Response(readFileSync(file), { headers: { "Content-Type": types[file.split(".").pop()] || "text/plain" } });
++      },
++    },
++    outboundService: async (request) => {
++      if (request.url.includes("/token")) return Response.json({ access_token: "fake", expires_in: 3600 });
++      if (request.url.includes("subfile")) return new Response(srt);
++      const start = Number(request.headers.get("Range")?.match(/(\d+)-/)?.[1] || 0);
++      return new Response(video.subarray(start), {
++        status: request.headers.has("Range") ? 206 : 200,
++        headers: { "Accept-Ranges": "bytes", "Content-Length": String(video.length - start),
++          ...(request.headers.has("Range") ? { "Content-Range": `bytes ${start}-${video.length - 1}/${video.length}` } : {}) },
++      });
++    },
++  }));
++  const db = await mf.getD1Database("DB");
++  for (const statement of readFileSync("schema.sql", "utf8").replace(/^\s*--.*$/gm, "").split(";"))
++    if (statement.trim()) await db.prepare(statement).run();
++  for (const [id, name] of [["ali", "علی"], ["sara", "سارا"], ["reza", "رضا"]]) {
++    await db.prepare("INSERT INTO members(id,email) VALUES(?,?)").bind(id, id + "@example.org").run();
++    await db.prepare("INSERT INTO sessions VALUES(?,?,?)").bind(createHash("sha256").update(id).digest("hex"), id, Date.now() + 3600000).run();
++    await db.prepare("INSERT INTO profile VALUES(?,?)").bind(id, JSON.stringify({ name })).run();
++  }
++  await db.prepare("INSERT INTO shows VALUES('s0','d0','One Piece',?,1,0,1)").bind(JSON.stringify({ title: "One Piece" })).run();
++  for (const e of [1, 2])
++    await db.prepare("INSERT INTO media(id,drive,show,parent,name,season,ep,kind,version,added) VALUES(?,?,'s0','p',?,1,?,'video','WebM',1)")
++      .bind("m" + e, "video" + e, "E0" + e + ".webm", e).run();
++  await db.prepare("INSERT INTO media(id,drive,show,parent,name,season,ep,kind,version,added) VALUES('sub1','subfile','s0','p','E01.srt',1,1,'sub','fa',1)").run();
++
++  const c = process.platform === "linux" && !process.env.LOCAL_CHROME ? (await import("@sparticuz/chromium")).default : null;
++  browser = await chromium.launch(c ? {
++    executablePath: await c.executablePath(),
++    args: [...c.args.filter((x) => !x.includes("disable-web-security") && x !== "--single-process"), "--autoplay-policy=no-user-gesture-required"],
++  } : { args: ["--autoplay-policy=no-user-gesture-required"] });
++  const person = async (uid, viewport) => {
++    const context = await browser.newContext({ viewport });
++    await context.addCookies([{ name: "__Host-okima", value: uid, url: origin.replace("http:", "https:"), secure: true, httpOnly: true }]);
++    const page = await context.newPage();
++    page.setDefaultTimeout(15000);
++    page.on("pageerror", (e) => errors.push(uid + ": " + e.message));
++    return page;
++  };
++  host = await person("ali", { width: 1366, height: 860 });
++  sara = await person("sara", { width: 1280, height: 800 });
++  reza = await person("reza", { width: 390, height: 844 });
++  if (shots) mkdirSync(shots, { recursive: true });
++});
++after(async () => { await browser?.close(); await mf?.dispose(); });
++
++const video = (page) => page.evaluate(() => {
++  const v = document.querySelector("video");
++  return v && { t: v.currentTime, paused: v.paused, rate: v.playbackRate, ready: v.readyState, duration: v.duration };
++});
++async function until(check, message, ms = 9000) {
++  const end = Date.now() + ms;
++  let last;
++  while (Date.now() < end) {
++    last = await check();
++    if (last) return last;
++    await new Promise((r) => setTimeout(r, 120));
++  }
++  assert.fail(message);
++}
++const snap = async (page, name) => {
++  if (!shots) return;
++  await page.locator("#okima-loader").waitFor({ state: "hidden" }).catch(() => {});
++  await new Promise((r) => setTimeout(r, 700)); // the loader fades out
++  await page.screenshot({ path: shots + "/" + name + ".png" });
++};
++let link;
++
++test("host creates a room from the episode page and friends accept", async () => {
++  await host.goto(origin + "/anime/s0");
++  await host.click(".party-start");
++  await host.locator('.party-episodes button[aria-pressed="true"]').waitFor();
++  await snap(host, "1-create");
++  await host.click(".party-confirm");
++  await host.waitForURL(/\/party\/[\w-]{22}$/);
++  link = host.url();
++  await host.click(".party-invite .primary");
++  await host.locator(".party-link").waitFor();
++  assert.equal(await host.inputValue(".party-link"), link);
++  await snap(host, "2-invite");
++  await host.click(".party-dialog-head button");
++  for (const page of [sara, reza]) {
++    await page.goto(link);
++    await page.getByRole("button", { name: /قبول دعوت/ }).waitFor();
++    if (page === sara) await snap(sara, "3-accept");
++    await page.getByRole("button", { name: /قبول دعوت/ }).click();
++    await page.locator("video").waitFor();
++  }
++  for (const page of [host, sara, reza])
++    await until(async () => (await video(page))?.ready >= 2, "video loads for everyone");
++  await host.getByRole("tab", { name: /اعضا/ }).click();
++  await until(async () => (await host.locator(".party-people > div").count()) === 3, "three members");
++});
++
++test("play, pause, seek and speed are identical for everyone", async () => {
++  await host.click(".ctrl.play");
++  for (const page of [sara, reza]) await until(async () => !(await video(page)).paused, "play reaches guests");
++  await new Promise((r) => setTimeout(r, 1200));
++  const [a, b, c] = await Promise.all([host, sara, reza].map(video));
++  assert.ok(Math.abs(a.t - b.t) < 1.2 && Math.abs(a.t - c.t) < 1.2, `in sync: ${a.t} ${b.t} ${c.t}`);
++  await host.click(".ctrl.pause");
++  for (const page of [sara, reza]) await until(async () => (await video(page)).paused, "pause reaches guests");
++  await host.locator(".scrub").fill("6");
++  for (const page of [sara, reza]) await until(async () => Math.abs((await video(page)).t - 6) < 0.6, "seek reaches guests");
++  // A guest cannot steer: the controls are locked and the video stays paused.
++  await sara.click(".ctrl.play");
++  await new Promise((r) => setTimeout(r, 500));
++  assert.equal((await video(sara)).paused, true);
++  assert.equal((await video(host)).paused, true);
++  assert.equal(await sara.locator(".scrub").isDisabled(), true);
++  await host.click(".ctrl.gear");
++  await host.getByRole("button", { name: /سرعت پخش/ }).click();
++  await host.getByRole("button", { name: "1.5×" }).click();
++  for (const page of [sara, reza]) await until(async () => (await video(page)).rate === 1.5, "speed reaches guests");
++});
++
++test("rapid play and pause never fight the room state", async () => {
++  await host.locator(".scrub").fill("0.5");
++  await new Promise((r) => setTimeout(r, 600));
++  for (let i = 0; i < 3; i++) {
++    await host.click(".ctrl.play");
++    for (const page of [host, sara, reza]) await until(async () => !(await video(page)).paused, "everyone plays " + i);
++    await new Promise((r) => setTimeout(r, 500));
++    assert.equal((await video(host)).paused, false, "the host stays playing");
++    await host.click(".ctrl.pause");
++    for (const page of [host, sara, reza]) await until(async () => (await video(page)).paused, "everyone pauses " + i);
++    await new Promise((r) => setTimeout(r, 300));
++    assert.equal((await video(host)).paused, true, "the host stays paused");
++  }
++});
++
++test("subtitles and their look are shared", async () => {
++  await host.click(".ctrl.cc");
++  await host.getByRole("button", { name: /زیرنویس 1/ }).click();
++  for (const page of [sara, reza]) await page.locator(".cues", { hasText: "زیرنویس سرور" }).waitFor();
++  await host.getByLabel("انتخاب فایل زیرنویس").setInputFiles({
++    name: "mine.srt", mimeType: "text/plain", buffer: Buffer.from("1\n00:00:00,000 --> 00:10:00,000\nزیرنویس آپلودی میزبان\n"),
++  });
++  for (const page of [sara, reza]) await page.locator(".cues", { hasText: "آپلودی میزبان" }).waitFor();
++  await host.locator('.swatches button[aria-label="#ffe45e"]').click();
++  await host.locator('.sub-tools input[type="range"]').first().fill("34");
++  await until(async () => sara.evaluate(() => {
++    const c = document.querySelector(".cues");
++    return c && c.style.fontSize === "34px" && c.style.color === "rgb(255, 228, 94)";
++  }), "size and colour reach guests");
++  await host.click(".ctrl.cc");
++  // Reloading (or joining late) shows the same subtitle and look.
++  await sara.reload();
++  await sara.getByRole("button", { name: /قبول دعوت/ }).click();
++  await sara.locator(".cues", { hasText: "آپلودی میزبان" }).waitFor();
++  await until(async () => sara.evaluate(() => document.querySelector(".cues")?.style.fontSize === "34px"), "late joiner gets the look");
++});
++
++test("live chat and reactions", async () => {
++  await sara.fill(".party-compose input", "سلام! آماده‌ام 🍿");
++  await sara.press(".party-compose input", "Enter");
++  await host.getByRole("tab", { name: /گفتگو/ }).click();
++  await host.locator(".party-feed article", { hasText: "آماده‌ام" }).waitFor();
++  await reza.locator(".party-feed article", { hasText: "آماده‌ام" }).waitFor();
++  await host.fill(".party-compose input", "شروع می‌کنیم");
++  await host.press(".party-compose input", "Enter");
++  await sara.locator(".party-feed article", { hasText: "شروع می‌کنیم" }).waitFor();
++  await host.click(".ctrl.play");
++  await sara.click('.party-reactions button[aria-label="🔥"]');
++  await host.locator(".party-floats span").first().waitFor();
++  assert.equal(await host.locator(".now-playing a").count(), 0, "no link leads out of the room");
++  await snap(host, "4-room-host");
++  await snap(sara, "5-room-guest");
++  await snap(reza, "6-room-mobile");
++  assert.equal(await reza.evaluate(() => document.documentElement.scrollWidth), 390, "no sideways scroll on phones");
++});
++
++test("when the episode ends the host picks the next one for all", async () => {
++  const { duration } = await video(host);
++  await host.locator(".scrub").fill(String(duration - 2));
++  await new Promise((r) => setTimeout(r, 600));
++  if ((await video(host)).paused) await host.click(".ctrl.play");
++  await host.locator(".party-ended").waitFor();
++  await sara.locator(".party-ended", { hasText: "منتظر" }).waitFor();
++  await snap(host, "7-ended");
++  await host.getByRole("button", { name: /پخش بعدی/ }).click();
++  for (const page of [host, sara, reza]) {
++    await page.locator('[data-party-media="m2"] video').waitFor();
++    await until(async () => { const v = await video(page); return v.ready >= 2 && !v.paused && v.t > 0.4; }, "next episode plays", 14000);
++  }
++  await host.getByRole("button", { name: "تغییر قسمت" }).click();
++  await host.getByRole("button", { name: /انیمهٔ دیگر/ }).click();
++  await host.locator(".party-shows button", { hasText: "One Piece" }).waitFor();
++  await snap(host, "8-search");
++  await host.click(".party-dialog-head button");
++});
++
++test("kick in one click, then close and expire the link", async () => {
++  await host.getByRole("tab", { name: /اعضا/ }).click();
++  await host.locator(".party-people > div", { hasText: "رضا" }).getByRole("button", { name: "اخراج" }).click();
++  await reza.getByRole("heading", { name: "از اتاق حذف شدی" }).waitFor();
++  await reza.goto(link);
++  await reza.getByRole("heading", { name: "از اتاق حذف شدی" }).waitFor();
++  await host.locator(".party-bar").getByRole("button", { name: "بستن اتاق" }).click();
++  await host.getByRole("button", { name: "بله، ببند" }).click();
++  await sara.getByRole("heading", { name: "اتاق بسته شد" }).waitFor();
++  await sara.goto(link);
++  await sara.getByRole("heading", { name: "لینک منقضی شده" }).waitFor();
++  assert.deepEqual(errors, []);
++});
+diff --git a/tests/party.test.mjs b/tests/party.test.mjs
+new file mode 100644
+index 0000000..38d45e7
+--- /dev/null
++++ b/tests/party.test.mjs
+@@ -0,0 +1,235 @@
++// Watch parties on the real Workers runtime (Durable Object + D1).
++import { test, before, after } from "node:test";
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import { createHash } from "node:crypto";
++import { build } from "esbuild";
++import { Miniflare, convertV4MiniflareOptions } from "miniflare";
++
++const origin = "https://local.example";
++let mf, db;
++before(async () => {
++  const bundle = await build({ entryPoints: ["worker.mjs"], write: false, format: "esm", bundle: true });
++  mf = new Miniflare(convertV4MiniflareOptions({
++    modules: true,
++    script: bundle.outputFiles[0].text,
++    d1Databases: ["DB"],
++    durableObjects: { ROOMS: { className: "WatchRoom", useSQLite: true } },
++    compatibilityDate: "2025-12-01",
++    bindings: { ORIGIN: origin, FOLDER_ID: "demo01", MEMBERS_ONLY: "off" },
++  }));
++  db = await mf.getD1Database("DB");
++  for (const statement of readFileSync("schema.sql", "utf8").replace(/^\s*--.*$/gm, "").split(";"))
++    if (statement.trim()) await db.prepare(statement).run();
++  for (const id of ["ali", "sara", "reza", "mina"]) {
++    await db.prepare("INSERT INTO members(id,email) VALUES(?,?)").bind(id, id + "@secret.example").run();
++    await db.prepare("INSERT INTO sessions VALUES(?,?,?)")
++      .bind(createHash("sha256").update(id).digest("hex"), id, Date.now() + 3600000).run();
++    await db.prepare("INSERT INTO profile VALUES(?,?)").bind(id, JSON.stringify({ name: id.toUpperCase() })).run();
++  }
++  await db.prepare("INSERT INTO shows(id,name,meta,hidden) VALUES('a','Anime A',?,0)").bind(JSON.stringify({ title: "Anime A" })).run();
++  await db.prepare("INSERT INTO shows(id,name,meta,hidden) VALUES('h','Hidden','{}',1)").run();
++  for (const [id, show, ep] of [["a1", "a", 1], ["a2", "a", 2], ["h1", "h", 1]])
++    await db.prepare("INSERT INTO media(id,name,show,kind,season,ep) VALUES(?,?,?,'video',1,?)").bind(id, id + ".webm", show, ep).run();
++});
++after(async () => mf?.dispose());
++
++const call = (uid, path, body, headers = {}) =>
++  mf.dispatchFetch(origin + "/api/" + path, {
++    method: body === undefined ? "GET" : "POST",
++    headers: { Cookie: "__Host-okima=" + uid, Origin: origin, "Content-Type": "application/json", ...headers },
++    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
++  });
++const create = async (uid, media = "a1") => {
++  const r = await call(uid, "party/create", { media });
++  assert.equal(r.status, 200);
++  return (await r.json()).id;
++};
++async function connect(uid, room, headers = {}) {
++  const r = await mf.dispatchFetch(origin + "/api/party/socket?id=" + room, {
++    headers: { Cookie: "__Host-okima=" + uid, Origin: origin, Upgrade: "websocket", ...headers },
++  });
++  if (r.status !== 101) return { status: r.status };
++  const ws = r.webSocket, log = [], waiting = [];
++  ws.accept();
++  let closed;
++  ws.addEventListener("message", (e) => {
++    const m = JSON.parse(e.data);
++    log.push(m);
++    waiting.forEach((w) => w());
++  });
++  ws.addEventListener("close", (e) => { closed = e.code; waiting.forEach((w) => w()); });
++  let read = 0;
++  return {
++    status: 101, ws, log,
++    send: (m) => ws.send(JSON.stringify(m)),
++    // Waits for the next unread message that matches.
++    next(match, ms = 4000) {
++      return new Promise((resolve, reject) => {
++        const timer = setTimeout(() => reject(Error("timeout waiting for message; got " + JSON.stringify(log.slice(-4)))), ms);
++        let done = false;
++        const check = () => {
++          if (done) return true; // a finished waiter must not consume messages
++          for (let i = read; i < log.length; i++)
++            if (match(log[i])) { done = true; read = i + 1; clearTimeout(timer); resolve(log[i]); return true; }
++          return false;
++        };
++        if (!check()) waiting.push(check);
++      });
++    },
++    closed: () => new Promise((resolve) => (closed ? resolve(closed) : waiting.push(() => closed && resolve(closed)))),
++  };
++}
++const type = (t) => (m) => m.t === t;
++const settle = () => new Promise((r) => setTimeout(r, 250));
++
++test("only signed-in users and published episodes can open a room", async () => {
++  assert.equal((await call("nobody", "party/create", { media: "a1" })).status, 401);
++  assert.equal((await call("ali", "party/create", { media: "h1" })).status, 404);
++  assert.equal((await call("ali", "party/create", { media: "https://youtube.com/x" })).status, 404);
++  assert.equal((await call("ali", "party/create", { media: "a1" }, { Origin: "https://evil.example" })).status, 403);
++});
++
++test("invite, live sync, chat and isolation between rooms", async () => {
++  const room = await create("ali"), other = await create("reza");
++  assert.notEqual(room, other);
++  const info = await (await call("sara", "party/info?id=" + room)).json();
++  assert.equal(info.host, "ALI");
++  assert.equal(info.media.title, "Anime A");
++  assert.equal(info.isHost, false);
++  assert.equal((await connect("sara", room, { Origin: "https://evil.example" })).status, 403);
++
++  const ali = await connect("ali", room), sara = await connect("sara", room), reza = await connect("reza", other);
++  assert.equal((await ali.next(type("welcome"))).you.host, true);
++  const welcome = await sara.next(type("welcome"));
++  assert.equal(welcome.you.host, false);
++  assert.equal(welcome.room.media.id, "a1");
++  assert.ok(!JSON.stringify(sara.log).includes("secret.example"), "no e-mail leaks");
++
++  ali.send({ t: "play", pos: 12, media: "a1" });
++  const played = await sara.next((m) => m.t === "state" && m.action === "play");
++  assert.equal(played.play.playing, true);
++  assert.equal(played.play.pos, 12);
++  ali.send({ t: "pause", pos: 20, media: "a1" });
++  assert.equal((await sara.next((m) => m.t === "state" && m.action === "pause")).play.playing, false);
++  ali.send({ t: "seek", pos: 95, media: "a1" });
++  assert.equal((await sara.next((m) => m.t === "state" && m.action === "seek")).play.pos, 95);
++  ali.send({ t: "rate", rate: 1.5, media: "a1" });
++  assert.equal((await sara.next((m) => m.t === "state" && m.action === "rate")).play.rate, 1.5);
++
++  // A viewer cannot steer until the host allows it.
++  sara.send({ t: "play", pos: 0, media: "a1" });
++  assert.equal((await sara.next((m) => m.t === "state" && !m.action)).play.playing, false);
++  sara.send({ t: "media", id: "a2" });
++  assert.equal((await sara.next(type("error"))).code, "host-only");
++  ali.send({ t: "settings", control: "all" });
++  await sara.next(type("settings"));
++  sara.send({ t: "play", pos: 30, media: "a1" });
++  assert.equal((await ali.next((m) => m.t === "state" && m.action === "play" && m.name === "SARA")).play.pos, 30);
++
++  ali.send({ t: "view", media: "a1", patch: { font: 30, color: "#ffe45e", offset: 0.5, sub: { type: "off" }, evil: "x" } });
++  const view = await sara.next(type("view"));
++  assert.deepEqual(view.view, { font: 30, color: "#ffe45e", offset: 0.5, sub: { type: "off", value: "" } });
++
++  sara.send({ t: "chat", text: "سلام بچه‌ها" });
++  assert.equal((await ali.next((m) => m.t === "chat" && m.m.text)).m.text, "سلام بچه‌ها");
++  sara.send({ t: "react", e: "🔥" });
++  assert.equal((await ali.next(type("react"))).e, "🔥");
++  await settle();
++  assert.ok(!reza.log.some((m) => m.t === "chat" || m.t === "state" || m.t === "react"), "other room hears nothing");
++
++  // Uploaded subtitles reach every member of this room only.
++  const cues = [{ start: 1, end: 3, text: "زیرنویس فارسی" }];
++  assert.equal((await call("mina", "party/subtitle?id=" + room, { media: "a1", name: "x.srt", cues })).status, 403);
++  assert.equal((await call("ali", "party/subtitle?id=" + room, { media: "a1", name: "my.srt", cues })).status, 200);
++  assert.equal((await sara.next((m) => m.t === "view" && m.view.sub?.type === "upload")).view.sub.name, "my.srt");
++  assert.deepEqual((await (await call("sara", "party/subtitle?id=" + room)).json()).cues, cues);
++  assert.equal((await call("mina", "party/subtitle?id=" + room)).status, 403);
++  assert.equal((await call("reza", "party/subtitle?id=" + other)).status, 404);
++
++  // Episode finished: the host queues the next one for everybody.
++  ali.send({ t: "ended", pos: 1400, media: "a1" });
++  assert.equal((await sara.next((m) => m.t === "state" && m.action === "ended")).play.ended, true);
++  ali.send({ t: "media", id: "h1" });
++  assert.equal((await ali.next(type("error"))).code, "media");
++  ali.send({ t: "media", id: "a2" });
++  const changed = await sara.next(type("media"));
++  assert.equal(changed.media.ep, 2);
++  assert.equal(changed.play.playing, true);
++  assert.equal(changed.view.sub, null, "old subtitle does not follow to the new episode");
++  assert.equal(changed.view.font, 30);
++  assert.equal((await call("sara", "party/subtitle?id=" + room)).status, 404);
++  // A late command for the previous episode is ignored.
++  ali.send({ t: "seek", pos: 500, media: "a1" });
++  assert.equal((await ali.next((m) => m.t === "state" && !m.action)).play.pos, 0);
++
++  // A newcomer receives the whole current state and history.
++  const mina = await connect("mina", room);
++  const late = await mina.next(type("welcome"));
++  assert.equal(late.room.media.id, "a2");
++  assert.ok(late.chat.some((x) => x.text === "سلام بچه‌ها"));
++  mina.ws.close(1000);
++  reza.ws.close(1000);
++  ali.ws.close(1000);
++  sara.ws.close(1000);
++});
++
++test("kick, lock and closing expire access", async () => {
++  const room = await create("ali");
++  const ali = await connect("ali", room), sara = await connect("sara", room);
++  await sara.next(type("welcome"));
++  const list = await ali.next((m) => m.t === "members" && m.list.length === 2);
++  const target = list.list.find((x) => x.name === "SARA").pid;
++  sara.send({ t: "kick", pid: list.list.find((x) => x.host).pid });
++  assert.equal((await sara.next(type("error"))).code, "host-only");
++  ali.send({ t: "kick", pid: target });
++  await sara.next(type("kicked"));
++  assert.equal(await sara.closed(), 4001);
++  assert.equal((await connect("sara", room)).status, 403);
++  assert.equal((await (await call("sara", "party/info?id=" + room)).json()).banned, true);
++  assert.equal((await call("sara", "party/subtitle?id=" + room)).status, 403);
++  ali.send({ t: "unban", pid: target });
++  await ali.next((m) => m.t === "members" && m.banned?.length === 0);
++  const back = await connect("sara", room);
++  await back.next(type("welcome"));
++
++  ali.send({ t: "settings", locked: true });
++  await back.next(type("settings"));
++  const reza = await connect("reza", room);
++  assert.equal((await reza.next(type("refused"))).reason, "locked");
++
++  back.send({ t: "close" });
++  assert.equal((await back.next(type("error"))).code, "host-only");
++  ali.send({ t: "close" });
++  assert.equal((await back.next(type("closed"))).reason, "closed");
++  assert.equal(await back.closed(), 4002);
++  assert.equal((await call("sara", "party/info?id=" + room)).status, 404);
++  assert.equal((await connect("ali", room)).status, 404);
++  assert.equal((await (await call("ali", "party/mine")).json()).room, null);
++});
++
++test("an empty room pauses and remembers the place", async () => {
++  const room = await create("ali");
++  const first = await connect("ali", room);
++  await first.next(type("welcome"));
++  first.send({ t: "play", pos: 40, media: "a1" });
++  await first.next((m) => m.t === "state" && m.action === "play");
++  first.ws.close(1000);
++  await settle();
++  const again = await connect("ali", room);
++  const { play } = (await again.next(type("welcome"))).room;
++  assert.equal(play.playing, false);
++  assert.ok(play.pos >= 40 && play.pos < 42);
++  again.ws.close(1000);
++});
++
++test("a new room replaces the old link; signing out ends the right to stay", async () => {
++  const first = await create("ali");
++  const guest = await connect("sara", first);
++  await guest.next(type("welcome"));
++  const second = await create("ali");
++  assert.equal((await guest.next(type("closed"))).reason, "closed");
++  assert.equal((await call("sara", "party/info?id=" + first)).status, 404);
++  assert.equal((await (await call("ali", "party/mine")).json()).room.id, second);
++  assert.equal((await call("sara", "party/info?id=not-a-room")).status, 404);
++});
+diff --git a/worker.mjs b/worker.mjs
+index c264025..fdf90d3 100644
+--- a/worker.mjs
++++ b/worker.mjs
+@@ -6,6 +6,8 @@ import { telegramLogin, telegramConfig, telegramWebhook, clearTelegramCookie, en
+ import { genreIndex, discover } from "./discovery.mjs";
+ import { ownerAction, isOwner } from "./admin-auth.mjs";
+ import { art } from "./anime.mjs";
++import { partyRoute, closeRoomsOf, cleanupParties } from "./party.mjs";
++export { WatchRoom } from "./party.mjs";
+ import { searchMetadata, searchDetails } from "./metadata-search.mjs";
+ const cookie = (name, value, age) =>
+   "__Host-" +
+@@ -186,7 +188,7 @@ async function route(req, env) {
+   const destination = value => {
+     try {
+       const u=new URL(value||"/",env.ORIGIN);
+-      if(u.origin===env.ORIGIN && /^\/(?:browse|account|alerts|history|anime\/[\w-]+|watch\/[\w-]+\/[\w-]+)?$/.test(u.pathname))
++      if(u.origin===env.ORIGIN && /^\/(?:browse|account|alerts|history|party(?:\/[\w-]+)?|anime\/[\w-]+|watch\/[\w-]+\/[\w-]+)?$/.test(u.pathname))
+         return u.pathname+u.search;
+     } catch {}
+     return "/";
+@@ -366,6 +368,8 @@ async function route(req, env) {
+   )
+     return json({}, 429);
+ 
++  // Watch parties need a real account: kicking and chat names depend on it.
++  if (p.startsWith("/api/party/")) return user ? partyRoute(req, env, db, user.id, key, p) : json({}, 401);
+   if (p === "/api/telegram/pair-code" && post) return createPairCode(req,env,db,user);
+   if (p === "/api/telegram/notifications" && post) return toggleTelegramNotifications(req,env,db,user);
+   if (p === "/api/avatar" || p === "/api/profile-cover") {
+@@ -462,6 +466,7 @@ async function route(req, env) {
+       return json({}, 400);
+     if (b.action === "remove" || b.action === "logoutAll") {
+       if (b.action === "remove") await ensureStats(db);
++      if (b.action === "remove") await closeRoomsOf(env, db, uid);
+       await db.run(
+         "DELETE FROM devices WHERE k IN (SELECT key FROM sessions WHERE member=?)",
+         uid,
+@@ -848,6 +853,7 @@ async function route(req, env) {
+           db.stmt("DELETE FROM sessions WHERE member=?", id)
+         ] : []),
+       ]);
++      if (b.blocked) await closeRoomsOf(env, db, id);
+       return ok();
+     }
+     if (p === "/api/admin/delete-show") {
+@@ -1031,6 +1037,7 @@ export default {
+       db.stmt("DELETE FROM admin_sessions WHERE expires<?", now()),
+       db.stmt("DELETE FROM audit WHERE stamp<?", now() - 90 * 86400000),
+     ]);
++    await cleanupParties(db);
+     // Existing cron also delivers optional favorites notifications; independent
+     // of Drive sync and limited to a small batch to respect Worker quotas.
+     if (env.TELEGRAM_BOT_TOKEN) {
+diff --git a/wrangler.jsonc b/wrangler.jsonc
+index 672f9ae..1a65ee7 100644
+--- a/wrangler.jsonc
++++ b/wrangler.jsonc
+@@ -6,5 +6,7 @@
+  "assets":{"directory":"./dist","binding":"ASSETS","not_found_handling":"single-page-application","run_worker_first":["/api/*"]},
+  "vars":{"MEMBERS_ONLY":"on","AUTO_PUBLISH":"off","AUTO_IMPORT":"off","SYNC_BUDGET":"45","ORIGIN":"https://okima.YOUR-SUBDOMAIN.workers.dev","FOLDER_ID":"YOUR_DRIVE_FOLDER_ID"},
+  "ai":{"binding":"AI"},
++ "durable_objects":{"bindings":[{"name":"ROOMS","class_name":"WatchRoom"}]},
++ "migrations":[{"tag":"v1-watch-party","new_sqlite_classes":["WatchRoom"]}],
+  "d1_databases":[{"binding":"DB","database_name":"okima","database_id":"00000000-0000-0000-0000-000000000000"}]
+ }
