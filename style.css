@@ -3642,3 +3642,16 @@ html[dir="ltr"] .genre-grid a {
 input[type=number]{direction:ltr;text-align:start}
 
 .login-notice{position:relative;z-index:10;background:#471923;color:white;padding:1rem;text-align:center}
+
+/* The global input padding must not stretch the library checkboxes. */
+.admin-show > input[type="checkbox"],
+.admin-panel form input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 5px;
+  justify-self: center;
+  accent-color: #f52338;
+}

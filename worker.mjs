@@ -631,8 +631,14 @@ async function route(req, env) {
         }),
       );
     }
+    // The panel shows how many episodes each title really has: several versions
+    // of one episode count once, and unsupported containers are reported apart.
+    const counts = management
+      ? `(SELECT count(DISTINCT coalesce(m.season,1)||':'||coalesce(m.ep,1)) FROM media m WHERE m.show=s.id AND ${playable(env)}) episode_total,
+ (SELECT count(*) FROM media m WHERE m.show=s.id AND m.active=1 AND m.kind='archive') unsupported,`
+      : "";
     const rows = await db.all(
-      `SELECT ${fields},f.since,(SELECT max(added) FROM media m WHERE m.show=s.id AND ${playable(env)}) last,
+      `SELECT ${fields},${counts}f.since,(SELECT max(added) FROM media m WHERE m.show=s.id AND ${playable(env)}) last,
  (SELECT count(*) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id) views,
  (SELECT h.pos/max(h.duration,1) FROM history h JOIN media m ON h.media=m.id WHERE m.show=s.id AND h.uid=? ORDER BY stamp DESC LIMIT 1) progress
  FROM shows s LEFT JOIN fav f ON f.show=s.id AND f.uid=? WHERE ${cond.join(" AND ")} ORDER BY ${sort},s.id LIMIT 24 OFFSET ?`,
@@ -641,7 +647,13 @@ async function route(req, env) {
       offset,
     );
     return json(
-      rows.map((x) => ({ ...x, ...JSON.parse(x.meta), meta: undefined })),
+      rows.map(({ episode_total, ...x }) => ({
+        ...x,
+        ...JSON.parse(x.meta),
+        // Set after the metadata, so a stored field can never replace the count.
+        ...(management ? { episodes: episode_total } : {}),
+        meta: undefined,
+      })),
     );
   }
   if (p === "/api/stats" && !post) {

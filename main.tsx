@@ -3823,9 +3823,14 @@ function Admin() {
                 key={+hidden}
                 disabled={!selected.length}
                 onClick={async () => {
-                  await api("admin/bulk", { ids: selected, hidden });
-                  pick([]);
-                  reload();
+                  try {
+                    await api("admin/bulk", { ids: selected, hidden });
+                    pick([]);
+                    reload();
+                    refresh();
+                  } catch (e) {
+                    toast(e instanceof Error ? e.message : "تغییر وضعیت انجام نشد؛ دوباره تلاش کنید.");
+                  }
                 }}
               >
                 {hidden ? "مخفی کردن" : "انتشار گروهی"} ({selected.length})
@@ -3849,7 +3854,7 @@ function Admin() {
               />
               <div className="admin-show-main">
                 <bdi className="admin-show-title">{s.title || s.name}</bdi>
-                <small>{s.hidden ? "پیش‌نویس" : "منتشرشده"} · {s.episodes || 0} قسمت</small>
+                <small>{s.hidden ? "پیش‌نویس" : "منتشرشده"} · {s.episodes || 0} قسمت{s.unsupported ? " · " + s.unsupported + " فایل با فرمت پشتیبانی‌نشده" : ""}</small>
                 <div className="admin-show-actions">
                   <a href={"/admin/" + s.id}>ویرایش</a>
                   {me.role === "owner" && (

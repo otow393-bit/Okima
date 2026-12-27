@@ -416,6 +416,20 @@ function bareEpisode(text, show) {
   const n = text.match(new RegExp("[\\[(]" + YEAR + "(\\d{1,4})(?:v\\d+)?[\\])]"))?.[1];
   if (n !== undefined) return +n;
 }
+// HLS uploads keep one folder per episode, and the playlist inside has a name
+// such as "index" or "1080p" that says nothing about the episode.
+const PLAYLIST = /^(?:index|master|playlist|prog index|video|main|stream|output)?$/i;
+// "Part 2" or "Cour 2" numbers a block of episodes, not one episode.
+const BLOCK = /\b(?:part|cour|ova|movie|film)[ .-]*\d{1,2}[ |.-]*$/i;
+function playlistEpisode(text, folders) {
+  if (!PLAYLIST.test(text.replace(/[|.-]/g, " ").replace(/\s+/g, " ").trim())) return;
+  // The first folder is the title itself ("Mob Psycho 100"), so it is skipped;
+  // quality folders such as "1080p" or "hls" are passed over.
+  const own = folders.slice(1).reverse().find((f) => f.replace(/hls|[|\s.-]/gi, ""));
+  if (!own || SPAN.test(own) || BLOCK.test(own)) return;
+  const title = folders[0].replace(/\[[^\]]*\]|\([^)]*\)/g, " ").split("|")[0].trim();
+  return firstMatch([EPISODE], own) ?? bareEpisode(own.replace(/[ .-]*hls[ .-]*$/i, ""), title);
+}
 function numbers(base, dir) {
   const text = readable(base.replace(LANGUAGE, ""));
   const folders = dir.split("/").filter(Boolean).map(readable);
@@ -428,6 +442,7 @@ function numbers(base, dir) {
     firstMatch([EPISODE], text) ??
     (cross ? +cross[2] : undefined) ??
     bareEpisode(text, (folders[0] || "").replace(/\[[^\]]*\]|\([^)]*\)/g, " ").split("|")[0].trim()) ??
+    playlistEpisode(text, folders) ??
     near.map((f) => firstMatch([EPISODE, /^\s*(\d{1,3})\s*$/], f)).find((n) => n !== undefined);
   const special=base.match(/(?:^|[\s_-]|e|ep|قسمت\s*)(\d{1,4}\.\d{1,2})(?=$|[\s_\[(-])/i);
   return { season: season ?? 1, ep: special && +special[1].split(".")[0]===ep ? +special[1] : ep ?? 1 };
