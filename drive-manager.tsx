@@ -79,13 +79,10 @@ const MAX_ITEMS = 5000;
 const VIEWS: [View, string, string][] = [
   ["folder", "drive", "درایو من"],
   ["recent", "clock", "اخیر"],
-  ["starred", "star", "ستاره‌دار"],
-  ["shared", "people", "اشتراکی"],
-  ["large", "chart", "حجیم‌ترین"],
   ["trash", "trash", "سطل زباله"],
 ];
 // These views keep the order Google returns unless another sort is picked.
-const SERVER_ORDER: View[] = ["recent", "shared", "large", "trash"];
+const SERVER_ORDER: View[] = ["recent", "trash"];
 const fa = (n: number) => n.toLocaleString("fa-IR");
 const thumbUrl = (f: Item, large = false) =>
   `${API}?view=thumb&id=${f.id}&v=${encodeURIComponent(f.modifiedTime || "")}${large ? "&size=large" : ""}`;
@@ -603,7 +600,6 @@ export default function DriveManager() {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("all");
   const [sort, setSort] = useState("name");
-  const [reverse, setReverse] = useState(false);
   const [layout, setLayout] = useState(() => {
     try {
       return localStorage.getItem("okima-drive-layout") === "grid" ? "grid" : "list";
@@ -726,7 +722,6 @@ export default function DriveManager() {
   const go = (view: View, id = "root", q = "") => {
     setQuery("");
     setKind("all");
-    setReverse(false);
     const url = new URL(location.href);
     ["view", "folder", "q"].forEach((k) => url.searchParams.delete(k));
     if (view === "folder") url.searchParams.set("folder", id);
@@ -766,8 +761,7 @@ export default function DriveManager() {
         (!term || f.name.toLowerCase().includes(term)) &&
         (kind === "all" || (kind === "duplicate" ? duplicates.has(f.id) : kindOf(f) === kind)),
     );
-    if (sort === "name" && SERVER_ORDER.includes(nav.view)) return reverse ? files.reverse() : files;
-    const direction = reverse ? -1 : 1;
+    if (sort === "name" && SERVER_ORDER.includes(nav.view)) return files;
     const by = (a: Item, b: Item) => {
       if (sort === "size") return Number(b.size || 0) - Number(a.size || 0);
       if (sort === "date") return (b.modifiedTime || "").localeCompare(a.modifiedTime || "");
@@ -776,9 +770,9 @@ export default function DriveManager() {
     };
     return files.sort((a, b) => {
       const folders = +(kindOf(b) === "folder") - +(kindOf(a) === "folder");
-      return folders || by(a, b) * direction;
+      return folders || by(a, b);
     });
-  }, [list.files, query, kind, sort, reverse, duplicates, nav.view]);
+  }, [list.files, query, kind, sort, duplicates, nav.view]);
 
   // Actions only ever apply to what is both selected and visible.
   const chosen = visible.filter((f) => selected.has(f.id));
@@ -947,13 +941,6 @@ export default function DriveManager() {
     run: () => post({ action: "rename", id: f.id, name }),
     undo: { label: name, run: () => post({ action: "rename", id: f.id, name: f.name }) },
   });
-  const star = (items: Item[]) => {
-    const value = !items.every((f) => f.starred);
-    void run(value ? "ستاره‌دار کردن" : "برداشتن ستاره", items.map((f) => ({
-      label: f.name,
-      run: () => post({ action: "star", id: f.id, value }),
-    })));
-  };
   const download = (f: Item) => {
     const a = document.createElement("a");
     a.href = contentUrl(f, true);
@@ -1142,10 +1129,8 @@ export default function DriveManager() {
       if (!(e.target as HTMLElement).closest?.(".dm-menu, .dm-menu-shade")) setMenu(null);
     };
     // Scrolling inside the menu itself must not close it.
-    // The phone's bottom sheet does not move with the page, so it stays open.
-    const sheet = window.matchMedia("(max-width: 600px)").matches;
     const hide = (e: Event) => {
-      if (!sheet && !(e.target as HTMLElement).closest?.(".dm-menu")) setMenu(null);
+      if (!(e.target as HTMLElement).closest?.(".dm-menu")) setMenu(null);
     };
     window.addEventListener("pointerdown", close);
     window.addEventListener("scroll", hide, true);
@@ -1185,7 +1170,7 @@ export default function DriveManager() {
     setMenu({
       item,
       x: Math.max(8, Math.min(x, window.innerWidth - 228)),
-      y: Math.max(8, Math.min(y, window.innerHeight - 480)),
+      y,
     });
   const menuItem = (icon: string, label: string, action: () => void, disabled = false, danger = false) => (
     <button
@@ -1245,7 +1230,7 @@ export default function DriveManager() {
             <div>
               <bdi dir="ltr"><strong>{formatSize(usage)}</strong>{limit ? ` / ${formatSize(limit)}` : ""}</bdi>
               <span>
-                {limit ? <>آزاد: <bdi dir="ltr">{formatSize(Math.max(0, limit - usage))}</bdi></> : "فضای مصرف‌شده"}
+                فضای مصرف‌شده
                 {trashUsage > 0 && (
                   <button className="dm-link" onClick={() => go("trash")}>زباله: <bdi dir="ltr">{formatSize(trashUsage)}</bdi></button>
                 )}
@@ -1318,7 +1303,7 @@ export default function DriveManager() {
               <Icon name="search" />
               <input
                 aria-label="جست‌وجو"
-                placeholder="جست‌وجو یا لینک پوشه…"
+                placeholder="فیلتر؛ با Enter جست‌وجو در کل درایو یا باز کردن لینک پوشه"
                 enterKeyHint="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -1329,10 +1314,10 @@ export default function DriveManager() {
                 </button>
               )}
             </form>
+            <button onClick={newFolder} disabled={busy || !canAdd}><Icon name="plus" />پوشهٔ جدید</button>
             <button className="dm-primary" onClick={() => picker.current?.click()} disabled={!canAdd || (busy && task?.title !== "آپلود")}>
               <Icon name="upload" />آپلود
             </button>
-            <button onClick={newFolder} disabled={busy || !canAdd}><Icon name="plus" />پوشهٔ جدید</button>
             <input
               ref={picker}
               type="file"
@@ -1358,6 +1343,7 @@ export default function DriveManager() {
             </button>
           )}
 
+          <div className="dm-head">
           <div className="dm-location">
             {nav.view === "folder" ? (
               <>
@@ -1394,9 +1380,6 @@ export default function DriveManager() {
               <option value="size">حجم</option>
               <option value="duplicate">محتوای یکسان</option>
             </select>
-            <button className="dm-square" aria-label="برعکس کردن ترتیب" title="برعکس کردن ترتیب" aria-pressed={reverse} onClick={() => setReverse(!reverse)}>
-              <Icon name="sort" />
-            </button>
             <button
               className="dm-square"
               aria-label={layout === "list" ? "نمای شبکه‌ای" : "نمای فهرست"}
@@ -1414,16 +1397,8 @@ export default function DriveManager() {
             <button className={"dm-square" + (list.loading ? " dm-busy" : "")} aria-label="بازخوانی" title="بازخوانی" disabled={list.loading} onClick={() => void load(nav, true)}>
               <Icon name="refresh" />
             </button>
-            <button
-              className="dm-square"
-              aria-label="حالت انتخاب"
-              title="حالت انتخاب"
-              aria-pressed={selectionMode}
-              disabled={!visible.length}
-              onClick={() => (selectionMode ? clearSelection() : setSelecting(true))}
-            >
-              <Icon name="select" />
-            </button>
+          </div>
+
           </div>
 
           <div className="dm-chips dm-filters">
@@ -1449,19 +1424,15 @@ export default function DriveManager() {
           )}
 
           <div className="dm-select-all">
-            {selectionMode ? (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={allChecked}
-                  disabled={!visible.length}
-                  onChange={() => setSelected(allChecked ? new Set() : new Set(visible.map((f) => f.id)))}
-                />
-                انتخاب همه
-              </label>
-            ) : (
-              <span className="dm-muted">{visible.some((f) => kindOf(f) !== "folder") && <>مجموع: <bdi dir="ltr">{formatSize(visible.reduce((n, f) => n + Number(f.size || 0), 0))}</bdi></>}</span>
-            )}
+            <label>
+              <input
+                type="checkbox"
+                checked={allChecked}
+                disabled={!visible.length}
+                onChange={() => (allChecked ? clearSelection() : setSelected(new Set(visible.map((f) => f.id))))}
+              />
+              انتخاب همه
+            </label>
             <span className="dm-muted">
               {fa(visible.length)} مورد{list.next ? " +" : ""}
               {list.loading && list.files.length > 0 ? " · در حال دریافت…" : ""}
@@ -1494,7 +1465,7 @@ export default function DriveManager() {
                 return (
                   <li
                     key={f.id}
-                    className={selected.has(f.id) ? "dm-selected" : ""}
+                    className={selected.has(f.id) ? "dm-selected" : menu?.item.id === f.id ? "dm-active" : ""}
                     draggable={!busy && !inTrash && window.matchMedia("(pointer: fine)").matches}
                     onDragStart={(e) => {
                       dragged.current = selected.has(f.id) ? chosen : [f];
@@ -1534,9 +1505,9 @@ export default function DriveManager() {
                           )}
                           <span>{date(f.modifiedTime)}</span>
                         </span>
-                        {(f.libraryRoot || f.inLibrary || duplicates.has(f.id) || episode !== null) && (
+                        {((!f.libraryRoot && f.inLibrary) || duplicates.has(f.id) || episode !== null) && (
                           <span className="dm-badges">
-                            {f.libraryRoot ? <b className="dm-badge-root">ریشه</b> : f.inLibrary ? <b className="dm-badge-lib">در کتابخانه</b> : null}
+                            {!f.libraryRoot && f.inLibrary ? <b className="dm-badge-lib">در کتابخانه</b> : null}
                             {duplicates.has(f.id) && <b className="dm-badge-dup">تکراری</b>}
                             {episode !== null && <b>قسمت {fa(episode)}</b>}
                           </span>
@@ -1620,7 +1591,6 @@ export default function DriveManager() {
                     <button disabled={!chosen.length} onClick={() => setDialog({ type: "picker", mode: "move", items: chosen })}><Icon name="move" />انتقال</button>
                     <button disabled={chosen.every((f) => kindOf(f) === "folder")} onClick={() => setDialog({ type: "picker", mode: "copy", items: chosen })}><Icon name="copy" />کپی</button>
                     <button disabled={!chosen.length} onClick={() => setDialog({ type: "bulk", items: chosen })}><Icon name="edit" />تغییر نام</button>
-                    <button disabled={!chosen.length} onClick={() => star(chosen)}><Icon name="star" />ستاره</button>
                     {chosen.some((f) => kindOf(f) === "folder") && (
                       <button onClick={() => setDialog({ type: "picker", mode: "flat", items: chosen })}><Icon name="flat" />محتویات</button>
                     )}
@@ -1637,11 +1607,10 @@ export default function DriveManager() {
         createPortal(
           <>
           <div className="dm dm-menu-shade" onClick={() => setMenu(null)} />
-          <div className="dm dm-menu" role="menu" dir="rtl" style={{ left: menu.x, top: menu.y }}>
-            <div className="dm-menu-head">
-              <Thumb key={menu.item.id} item={menu.item} />
-              <bdi>{menu.item.name}</bdi>
-            </div>
+          <div className="dm dm-menu" role="menu" dir="rtl" style={{ left: menu.x, top: menu.y }} ref={(el) => {
+            // Use the real height, so a short menu stays next to its row.
+            if (el) el.style.top = Math.max(8, Math.min(menu.y, window.innerHeight - el.offsetHeight - 8)) + "px";
+          }}>
             {inTrash ? (
               <>
                 {menuItem("restore", "بازیابی", () => restore([menu.item]), busy)}
@@ -1652,8 +1621,6 @@ export default function DriveManager() {
                 {kindOf(menu.item) === "folder" && menuItem("folder", "باز کردن", () => open(menu.item.id))}
                 {previewKind(menu.item) && canDownload(menu.item) && menuItem("eye", "پیش‌نمایش", () => setDialog({ type: "preview", item: menu.item }))}
                 {kindOf(menu.item) !== "folder" && canDownload(menu.item) && menuItem("download", "دانلود", () => download(menu.item))}
-                {menuItem("select", "انتخاب", () => { setSelecting(true); toggle(menu.item); }, selected.has(menu.item.id))}
-                {menuItem("star", menu.item.starred ? "برداشتن ستاره" : "ستاره‌دار کردن", () => star([menu.item]), busy)}
                 {menuItem("info", "جزئیات", () => setDialog({ type: "details", item: menu.item }))}
                 {nav.view !== "folder" && menu.item.parents?.[0] && menuItem("folder", "رفتن به محل فایل", () => open(menu.item.parents![0]))}
                 {menuItem("edit", "تغییر نام", () => rename(menu.item), busy)}
