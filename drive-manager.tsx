@@ -6,11 +6,8 @@ import {
   episodeOf,
   episodeReport,
   formatSize,
-  decodeText,
-  formatDuration,
   kindOf,
   parseFolderLink,
-  previewKind,
   renamePlan,
 } from "./drive-tools.mjs";
 import "./drive-manager.css";
@@ -26,13 +23,10 @@ type Item = {
   webViewLink?: string;
   inLibrary?: boolean;
   libraryRoot?: boolean;
-  starred?: boolean;
-  hasThumbnail?: boolean;
-  shortcutDetails?: { targetId: string; targetMimeType: string };
   capabilities?: Record<string, boolean>;
 };
 type Crumb = { id: string; name: string };
-type View = "folder" | "search" | "recent" | "starred" | "shared" | "large" | "trash";
+type View = "folder" | "search" | "recent" | "trash";
 type Nav = { view: View; id: string; q: string };
 type Listing = {
   folder?: Item;
@@ -47,12 +41,7 @@ type Info = {
   quota?: { limit?: string; usage?: string; usageInDriveTrash?: string };
   user?: { emailAddress?: string; displayName?: string };
 };
-type Job = {
-  label: string;
-  run: (progress: (f: number) => void) => Promise<unknown>;
-  undo?: Job;
-  size?: number;
-};
+type Job = { label: string; run: (progress: (f: number) => void) => Promise<unknown> };
 type Task = {
   title: string;
   total: number;
@@ -61,8 +50,6 @@ type Task = {
   current: string;
   running: boolean;
   cancelled: boolean;
-  speed: number;
-  left: number;
   failed: { job: Job; message: string }[];
 };
 type Dialog =
@@ -70,34 +57,10 @@ type Dialog =
   | { type: "name"; title: string; initial: string; action: string; submit: (v: string) => void }
   | { type: "confirm"; title: string; text: string; action: string; danger?: boolean; submit: () => void }
   | { type: "bulk"; items: Item[] }
-  | { type: "details"; item: Item }
-  | { type: "preview"; item: Item };
-type Toast = { text: string; bad?: boolean; undo?: () => void };
+  | { type: "details"; item: Item };
 
 const API = "/api/admin/drive-manager";
 const MAX_ITEMS = 5000;
-const VIEWS: [View, string, string][] = [
-  ["folder", "drive", "درایو من"],
-  ["recent", "clock", "اخیر"],
-  ["trash", "trash", "سطل زباله"],
-];
-// These views keep the order Google returns unless another sort is picked.
-const SERVER_ORDER: View[] = ["recent", "trash"];
-const fa = (n: number) => n.toLocaleString("fa-IR");
-const thumbUrl = (f: Item, large = false) =>
-  `${API}?view=thumb&id=${f.id}&v=${encodeURIComponent(f.modifiedTime || "")}${large ? "&size=large" : ""}`;
-const contentUrl = (f: Item, download = false) =>
-  `${API}?view=content&id=${f.id}${download ? "&download=1" : ""}`;
-const canDownload = (f: Item) =>
-  !f.mimeType.startsWith("application/vnd.google-apps.") && f.capabilities?.canDownload !== false;
-function readLocation(): Nav | null {
-  const p = new URLSearchParams(location.search);
-  const view = p.get("view") as View | null;
-  if (view === "search" && p.get("q")) return { view, id: "root", q: p.get("q")! };
-  if (view && VIEWS.some(([v]) => v === view && v !== "folder")) return { view, id: "root", q: "" };
-  const id = p.get("folder");
-  return id ? { view: "folder", id, q: "" } : null;
-}
 const EMPTY: Listing = { path: [], files: [], loading: true, error: "" };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const errorText = (e: unknown) =>
@@ -108,31 +71,17 @@ const errorText = (e: unknown) =>
     : String(e);
 
 async function send(url: string, init: RequestInit = {}, timeout = 30000): Promise<any> {
-  const read = !init.method || init.method === "GET";
   for (let attempt = 0; ; attempt++) {
-    let r: Response;
-    try {
-      r = await fetch(url, {
-        credentials: "same-origin",
-        ...init,
-        signal: AbortSignal.timeout(timeout),
-      });
-    } catch (e) {
-      if (read && attempt < 2) {
-        await wait(800 * (attempt + 1));
-        continue;
-      }
-      throw e instanceof TypeError ? Error("اتصال برقرار نشد؛ اینترنت را بررسی کنید.") : e;
-    }
+    const r = await fetch(url, {
+      credentials: "same-origin",
+      ...init,
+      signal: AbortSignal.timeout(timeout),
+    });
     const data = await r.json().catch(() => ({}));
     if (data.error === "admin_session")
       window.dispatchEvent(new Event("admin-expired"));
     if (r.ok) return data;
     // Only rate limits are safe to repeat: Google rejected the request.
-    if (read && r.status >= 502 && attempt < 2) {
-      await wait(800 * (attempt + 1));
-      continue;
-    }
     if (r.status === 429 && attempt < 3) {
       await wait(1500 * 2 ** attempt);
       continue;
@@ -191,18 +140,6 @@ const ICONS: Record<string, string> = {
   info: "M12 11v6M12 7h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
   close: "M6 6l12 12M18 6 6 18",
   flat: "M4 4h7v5H4zM7 9v8h6M10 13h3M15 11h5v4h-5zM15 16h5v4h-5z",
-  star: "M12 3l2.7 5.6 6.1.8-4.5 4.2 1.2 6L12 16.7 6.5 19.600l1.2-6-4.5-4.2 6.1-.8z",
-  people: "M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.500 20c.6-4 3-6 6.500-6s5.900 2 6.500 6M16 5a3 3 0 0 1 0 6M18 14c2 .8 3.200 2.800 3.500 5",
-  chart: "M5 20V10M12 20V4M19 20v-7",
-  download: "M12 4v12m0 0-5-5m5 5 5-5M4 20h16",
-  eye: "M2 12s3.5-7 10-7 10 7 10 7-3.500 7-10 7-10-7-10-7zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
-  back: "M9 6l6 6-6 6",
-  prev: "M9 6l6 6-6 6",
-  next: "M15 6l-6 6 6 6",
-  check: "M5 12.500l4.500 4.500L19 7",
-  select: "M4 5h16v14H4zM8 12l3 3 5-6",
-  sort: "M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3",
-  shortcut: "M14 5l6 6-6 6M20 11h-9a6 6 0 0 0-6 6v2",
 };
 function Icon({ name }: { name: string }) {
   return (
@@ -211,105 +148,6 @@ function Icon({ name }: { name: string }) {
     </svg>
   );
 }
-// Thumbnail with the type icon underneath, so a failed image never leaves a hole.
-function Thumb({ item }: { item: Item }) {
-  const [broken, setBroken] = useState(false);
-  const type = kindOf(item);
-  return (
-    <span className={"dm-type dm-type-" + type}>
-      <Icon name={item.shortcutDetails ? "shortcut" : type} />
-      {item.hasThumbnail && !broken && (
-        <img src={thumbUrl(item)} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />
-      )}
-      {item.starred && <i className="dm-star-mark"><Icon name="star" /></i>}
-    </span>
-  );
-}
-
-function TextPreview({ item }: { item: Item }) {
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const stop = new AbortController();
-    setText(null);
-    setError("");
-    fetch(contentUrl(item), {
-      credentials: "same-origin",
-      signal: stop.signal,
-      headers: { Range: "bytes=0-262143" },
-    })
-      .then(async (r) => {
-        if (!r.ok) throw Error("خواندن فایل ممکن نشد.");
-        setText(decodeText(new Uint8Array(await r.arrayBuffer())) as string);
-      })
-      .catch((e) => stop.signal.aborted || setError(errorText(e)));
-    return () => stop.abort();
-  }, [item.id]);
-  if (error) return <p className="dm-error">{error}</p>;
-  if (text === null) return <div className="dm-spinner" />;
-  return <pre className="dm-text" dir="auto">{text}</pre>;
-}
-
-function Preview({ item, items, onShow, onClose, onInfo }: {
-  item: Item;
-  items: Item[];
-  onShow: (item: Item) => void;
-  onClose: () => void;
-  onInfo: () => void;
-}) {
-  const [failed, setFailed] = useState(false);
-  const kind = previewKind(item) as string;
-  const index = items.findIndex((f) => f.id === item.id);
-  const step = (by: number) => items[index + by] && onShow(items[index + by]);
-  useEffect(() => setFailed(false), [item.id]);
-  useEffect(() => {
-    const keys = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).tagName === "VIDEO") return;
-      if (e.key === "ArrowLeft") step(1);
-      if (e.key === "ArrowRight") step(-1);
-    };
-    window.addEventListener("keydown", keys);
-    return () => window.removeEventListener("keydown", keys);
-  });
-  return (
-    <Modal title={item.name} wide onClose={onClose}>
-      <div className="dm-stage" key={item.id}>
-        {failed ? (
-          <div className="dm-empty">
-            <Icon name={kindOf(item)} />
-            <strong>مرورگر نمی‌تواند این فرمت را نمایش دهد</strong>
-            <span className="dm-muted">آن را دانلود کنید یا در گوگل درایو باز کنید (مثلاً بیشتر فایل‌های MKV).</span>
-          </div>
-        ) : kind === "video" ? (
-          <video src={contentUrl(item)} poster={item.hasThumbnail ? thumbUrl(item, true) : undefined} controls playsInline preload="metadata" onError={() => setFailed(true)} />
-        ) : kind === "audio" ? (
-          <audio src={contentUrl(item)} controls preload="metadata" onError={() => setFailed(true)} />
-        ) : kind === "image" ? (
-          <img src={contentUrl(item)} alt={item.name} onError={() => setFailed(true)} />
-        ) : (
-          <TextPreview item={item} />
-        )}
-      </div>
-      <div className="dm-pager">
-        <button className="dm-square" aria-label="قبلی" disabled={index <= 0} onClick={() => step(-1)}><Icon name="prev" /></button>
-        <span className="dm-muted">
-          {index >= 0 ? `${fa(index + 1)} از ${fa(items.length)}` : ""} · <bdi dir="ltr">{formatSize(item.size)}</bdi>
-        </span>
-        <button className="dm-square" aria-label="بعدی" disabled={index < 0 || index >= items.length - 1} onClick={() => step(1)}><Icon name="next" /></button>
-      </div>
-      <div className="dm-modal-actions">
-        <button onClick={onInfo}><Icon name="info" />جزئیات</button>
-        {item.webViewLink && (
-          <a className="dm-button" href={item.webViewLink} target="_blank" rel="noreferrer"><Icon name="external" />گوگل</a>
-        )}
-        {canDownload(item) && (
-          <a className="dm-button dm-primary" href={contentUrl(item, true)} download={item.name}><Icon name="download" />دانلود</a>
-        )}
-      </div>
-    </Modal>
-  );
-}
-
 const date = (v?: string) =>
   v
     ? new Date(v).toLocaleDateString("fa-IR", { year: "numeric", month: "short", day: "numeric" })
@@ -334,12 +172,7 @@ function Modal({ title, wide, onClose, children }: {
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     if (!box.current?.contains(document.activeElement)) box.current?.focus();
-    const scroll = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = scroll;
-      before?.focus?.();
-    };
+    return () => before?.focus?.();
   }, []);
   return createPortal(
     <div
@@ -362,7 +195,7 @@ function Modal({ title, wide, onClose, children }: {
         ref={box}
       >
         <div className="dm-modal-head">
-          <h3 dir="auto">{title}</h3>
+          <h3>{title}</h3>
           <button className="dm-ghost dm-square" aria-label="بستن" onClick={onClose}>
             <Icon name="close" />
           </button>
@@ -586,8 +419,6 @@ function BulkRename({ items, onApply, onClose }: {
 
 export default function DriveManager() {
   const [nav, setNav] = useState<Nav>(() => {
-    const linked = readLocation();
-    if (linked) return linked;
     let id = "root";
     try {
       id = sessionStorage.getItem("okima-drive-folder") || "root";
@@ -600,18 +431,11 @@ export default function DriveManager() {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("all");
   const [sort, setSort] = useState("name");
-  const [layout, setLayout] = useState(() => {
-    try {
-      return localStorage.getItem("okima-drive-layout") === "grid" ? "grid" : "list";
-    } catch {
-      return "list";
-    }
-  });
-  const [selecting, setSelecting] = useState(false);
+  const [layout, setLayout] = useState("list");
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; item: Item } | null>(null);
   const [task, setTask] = useState<Task | null>(null);
-  const [toast, setToast] = useState<Toast | null>(null);
+  const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   const [dropping, setDropping] = useState(false);
   const request = useRef(0);
   const running = useRef(false);
@@ -620,16 +444,11 @@ export default function DriveManager() {
   const dragged = useRef<Item[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const [reload, setReload] = useState(0);
-  const queue = useRef<Job[]>([]);
-  const state = useRef<Task | null>(null);
-  const cache = useRef(new Map<string, Listing>());
-  const press = useRef<{ timer?: number; x: number; y: number; fired: boolean; touch: boolean }>({ x: 0, y: 0, fired: false, touch: false });
-  const crumbs = useRef<HTMLDivElement>(null);
 
-  const note = (text: string, bad = false, undo?: () => void) => setToast({ text, bad, undo });
+  const note = (text: string, bad = false) => setToast({ text, bad });
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), toast.undo ? 9000 : 4500);
+    const t = setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -641,12 +460,7 @@ export default function DriveManager() {
   const load = useCallback(async (target: Nav, quiet = false) => {
     const ticket = ++request.current;
     const current = () => ticket === request.current;
-    const key = `${target.view}:${target.id}:${target.q}`;
-    // Going back to a folder shows it at once, then refreshes it quietly.
-    const cached = cache.current.get(key);
-    setList((old) =>
-      quiet ? { ...old, loading: true, error: "" } : cached ? { ...cached, loading: true } : { ...EMPTY },
-    );
+    setList((old) => (quiet ? { ...old, loading: true, error: "" } : { ...EMPTY }));
     try {
       const params: Record<string, string> = { view: target.view };
       if (target.view === "folder") params.parent = target.id;
@@ -666,7 +480,6 @@ export default function DriveManager() {
         next = more.nextPageToken;
       }
       show(false);
-      cache.current.set(key, { folder: first.folder, path: first.path || [], files, next, loading: false, error: "" });
       if (target.view === "folder") {
         try {
           sessionStorage.setItem("okima-drive-folder", target.id);
@@ -689,45 +502,13 @@ export default function DriveManager() {
   }, []);
   useEffect(() => {
     setSelected(new Set());
-    setSelecting(false);
     setMenu(null);
     void load(nav);
   }, [nav, load]);
-  // The address always names the open place, so reload and back stay correct.
-  useEffect(() => {
-    const url = new URL(location.href);
-    ["view", "folder", "q"].forEach((k) => url.searchParams.delete(k));
-    if (nav.view === "folder") url.searchParams.set("folder", nav.id);
-    else url.searchParams.set("view", nav.view);
-    if (nav.q) url.searchParams.set("q", nav.q);
-    history.replaceState(history.state, "", url);
-  }, [nav]);
-  // The phone's back button moves between folders instead of leaving the panel.
-  useEffect(() => {
-    const back = () => {
-      setDialog(null);
-      setQuery("");
-      setKind("all");
-      setNav(readLocation() || { view: "folder", id: "root", q: "" });
-    };
-    window.addEventListener("popstate", back);
-    return () => window.removeEventListener("popstate", back);
-  }, []);
-  useEffect(() => {
-    // Keep the current folder of a long path in view.
-    const el = crumbs.current;
-    el?.lastElementChild?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [list.path]);
 
   const go = (view: View, id = "root", q = "") => {
     setQuery("");
     setKind("all");
-    const url = new URL(location.href);
-    ["view", "folder", "q"].forEach((k) => url.searchParams.delete(k));
-    if (view === "folder") url.searchParams.set("folder", id);
-    else url.searchParams.set("view", view);
-    if (q) url.searchParams.set("q", q);
-    history.pushState(null, "", url);
     setNav({ view, id, q });
   };
   const open = (id: string) => go("folder", id);
@@ -761,16 +542,15 @@ export default function DriveManager() {
         (!term || f.name.toLowerCase().includes(term)) &&
         (kind === "all" || (kind === "duplicate" ? duplicates.has(f.id) : kindOf(f) === kind)),
     );
-    if (sort === "name" && SERVER_ORDER.includes(nav.view)) return files;
-    const by = (a: Item, b: Item) => {
+    // Recent and trash keep Google's "newest first" order unless another sort is picked.
+    if (sort === "name" && (nav.view === "recent" || nav.view === "trash")) return files;
+    return files.sort((a, b) => {
+      const folders = +(kindOf(b) === "folder") - +(kindOf(a) === "folder");
+      if (folders) return folders;
       if (sort === "size") return Number(b.size || 0) - Number(a.size || 0);
       if (sort === "date") return (b.modifiedTime || "").localeCompare(a.modifiedTime || "");
       if (sort === "duplicate") return (a.md5Checksum || "").localeCompare(b.md5Checksum || "");
       return compareNames(a.name, b.name);
-    };
-    return files.sort((a, b) => {
-      const folders = +(kindOf(b) === "folder") - +(kindOf(a) === "folder");
-      return folders || by(a, b);
     });
   }, [list.files, query, kind, sort, duplicates, nav.view]);
 
@@ -783,74 +563,48 @@ export default function DriveManager() {
   const canAdd = !!folderId && list.folder?.capabilities?.canAddChildren !== false;
 
   async function run(title: string, jobs: Job[], concurrency = 3) {
+    if (running.current) return note("صبر کنید تا عملیات فعلی تمام شود.", true);
     if (!jobs.length) return note("موردی برای انجام وجود ندارد.", true);
-    if (running.current) {
-      // More uploads can be queued while uploading.
-      if (title !== "آپلود" || state.current?.title !== title || cancel.current)
-        return note("صبر کنید تا عملیات فعلی تمام شود.", true);
-      queue.current.push(...jobs);
-      state.current.total = queue.current.length;
-      return note(`${fa(jobs.length)} فایل به صف آپلود اضافه شد.`);
-    }
     running.current = true;
     cancel.current = false;
     setDialog(null);
-    setToast(null);
-    queue.current = [...jobs];
-    const now: Task = {
-      title, total: jobs.length, done: 0, part: 0, current: "", running: true, cancelled: false, speed: 0, left: -1, failed: [],
+    const state: Task = {
+      title, total: jobs.length, done: 0, part: 0, current: "", running: true, cancelled: false, failed: [],
     };
-    state.current = now;
-    const paint = () => setTask({ ...now, failed: [...now.failed] });
+    const paint = () => setTask({ ...state, failed: [...state.failed] });
     paint();
     let index = 0;
-    let finished = 0;
-    const undo: Job[] = [];
-    const started = Date.now();
     const worker = async () => {
-      while (index < queue.current.length && !cancel.current) {
-        const job = queue.current[index++];
-        now.current = job.label;
-        now.part = 0;
+      while (index < jobs.length && !cancel.current) {
+        const job = jobs[index++];
+        state.current = job.label;
+        state.part = 0;
         paint();
         try {
           await job.run((f) => {
-            now.part = f;
-            const sent = finished + (job.size || 0) * f;
-            const seconds = (Date.now() - started) / 1000;
-            if (job.size && seconds > 1) {
-              now.speed = sent / seconds;
-              const total = queue.current.reduce((n, j) => n + (j.size || 0), 0);
-              now.left = now.speed ? (total - sent) / now.speed : -1;
-            }
+            state.part = f;
             paint();
           });
-          if (job.undo) undo.push(job.undo);
         } catch (e) {
-          if (!cancel.current) now.failed.push({ job, message: errorText(e) });
+          if (!cancel.current) state.failed.push({ job, message: errorText(e) });
         }
-        finished += job.size || 0;
-        now.done++;
-        now.part = 0;
+        state.done++;
+        state.part = 0;
         paint();
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
-    now.running = false;
-    now.cancelled = cancel.current;
+    state.running = false;
+    state.cancelled = cancel.current;
+    paint();
     running.current = false;
-    cache.current.clear();
     setSelected(new Set());
-    setSelecting(false);
-    const ok = now.done - now.failed.length;
+    const ok = state.done - state.failed.length;
     note(
-      `${title}: ${fa(ok)} موفق` + (now.failed.length ? `، ${fa(now.failed.length)} ناموفق` : ""),
-      !!now.failed.length,
-      undo.length ? () => void run("بازگردانی", undo) : undefined,
+      `${ok.toLocaleString("fa-IR")} موفق` +
+        (state.failed.length ? `، ${state.failed.length.toLocaleString("fa-IR")} ناموفق` : ""),
+      !!state.failed.length,
     );
-    // A clean finish needs no panel; keep it only when there is something to read.
-    if (now.failed.length || now.cancelled) paint();
-    else setTask(null);
     setReload((n) => n + 1);
     loadInfo();
   }
@@ -878,15 +632,10 @@ export default function DriveManager() {
         run: () => post({ action: "copy", id: f.id, destination: dest.id }),
       })));
     }
-    const moveJob = (f: Item, source: string): Job => {
-      const move = (from: string, to: string) => () =>
-        post({ action: "move", id: f.id, source: from, destination: to });
-      return {
-        label: f.name,
-        run: move(source, dest.id),
-        undo: source ? { label: f.name, run: move(dest.id, source) } : undefined,
-      };
-    };
+    const moveJob = (f: Item, source: string): Job => ({
+      label: f.name,
+      run: () => post({ action: "move", id: f.id, source, destination: dest.id }),
+    });
     if (mode === "move")
       return void run(
         `انتقال به «${dest.name}»`,
@@ -928,7 +677,6 @@ export default function DriveManager() {
         void run("انتقال به سطل زباله", items.map((f) => ({
           label: f.name,
           run: () => post({ action: "trash", id: f.id }),
-          undo: { label: f.name, run: () => post({ action: "restore", id: f.id }) },
         }))),
     });
   const restore = (items: Item[]) =>
@@ -936,19 +684,6 @@ export default function DriveManager() {
       label: f.name,
       run: () => post({ action: "restore", id: f.id }),
     })));
-  const renameJob = (f: Item, name: string): Job => ({
-    label: f.name,
-    run: () => post({ action: "rename", id: f.id, name }),
-    undo: { label: name, run: () => post({ action: "rename", id: f.id, name: f.name }) },
-  });
-  const download = (f: Item) => {
-    const a = document.createElement("a");
-    a.href = contentUrl(f, true);
-    a.download = f.name;
-    document.body.append(a);
-    a.click();
-    a.remove();
-  };
   const rename = (f: Item) =>
     setDialog({
       type: "name",
@@ -956,7 +691,7 @@ export default function DriveManager() {
       initial: f.name,
       action: "ذخیره",
       submit: (name) =>
-        void run("تغییر نام", [renameJob(f, name)]),
+        void run("تغییر نام", [{ label: f.name, run: () => post({ action: "rename", id: f.id, name }) }]),
     });
   const newFolder = () =>
     folderId &&
@@ -971,29 +706,11 @@ export default function DriveManager() {
 
   function upload(files: File[]) {
     if (!folderId || !canAdd) return note("برای آپلود، یک پوشهٔ قابل‌نوشتن را باز کنید.", true);
-    if (files.some((f) => !f.size)) note("فایل‌های خالی نادیده گرفته شدند.", true);
-    const names = new Set(list.files.map((f) => f.name));
-    const same = files.filter((f) => names.has(f.name));
-    if (!same.length) return startUpload(files, folderId);
     const parent = folderId;
-    setDialog({
-      type: "confirm",
-      title: "فایل هم‌نام وجود دارد",
-      text: `${fa(same.length)} فایل با همین نام در پوشه هست. اگر ادامه دهید نسخهٔ دوم ساخته می‌شود.`,
-      action: "آپلود همه",
-      submit: () => {
-        setDialog(null);
-        startUpload(files, parent);
-      },
-    });
-  }
-  function startUpload(files: File[], parent: string) {
-    if (!files.some((f) => f.size > 0)) return;
     const jobs: Job[] = files
       .filter((f) => f.size > 0)
       .map((file) => ({
         label: file.name,
-        size: file.size,
         run: async (progress) => {
           const { session, chunk } = await post({
             action: "upload-start",
@@ -1018,7 +735,7 @@ export default function DriveManager() {
             if (cancel.current) throw Error("لغو شد");
             try {
               const r = await part(offset, Math.min(offset + chunk, file.size));
-              if (r.done) return progress(1);
+              if (r.done) return;
               if (r.received <= offset) throw Error("آپلود پیشرفت نکرد.");
               offset = r.received;
               attempts = 0;
@@ -1069,40 +786,8 @@ export default function DriveManager() {
     anchor.current = f.id;
     setSelected(next);
   }
-  const selectionMode = selecting || chosen.length > 0;
-  const clearSelection = () => {
-    setSelected(new Set());
-    setSelecting(false);
-  };
-  function activate(f: Item) {
-    const target = f.shortcutDetails;
-    if (inTrash) return setDialog({ type: "details", item: f });
-    if (kindOf(f) === "folder") return open(f.id);
-    if (target?.targetMimeType === "application/vnd.google-apps.folder") return open(target.targetId);
-    setDialog({ type: previewKind(f) && canDownload(f) ? "preview" : "details", item: f });
-  }
-  // Long press starts selecting on touch screens.
-  const endPress = () => clearTimeout(press.current.timer);
-  const pressHandlers = (f: Item) => ({
-    onPointerDown: (e: React.PointerEvent) => {
-      endPress();
-      press.current = { x: e.clientX, y: e.clientY, fired: false, touch: e.pointerType !== "mouse" };
-      if (!press.current.touch) return;
-      press.current.timer = window.setTimeout(() => {
-        press.current.fired = true;
-        navigator.vibrate?.(15);
-        setSelecting(true);
-        setSelected((old) => new Set(old).add(f.id));
-        anchor.current = f.id;
-      }, 450);
-    },
-    onPointerMove: (e: React.PointerEvent) => {
-      if (Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 10) endPress();
-    },
-    onPointerUp: endPress,
-    onPointerCancel: endPress,
-  });
-  useEffect(() => () => clearTimeout(press.current.timer), []);
+  const activate = (f: Item) =>
+    kindOf(f) === "folder" && !inTrash ? open(f.id) : setDialog({ type: "details", item: f });
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
@@ -1110,7 +795,7 @@ export default function DriveManager() {
       if (dialog || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;
       if (e.key === "Escape") {
         setMenu(null);
-        clearSelection();
+        setSelected(new Set());
       } else if ((e.ctrlKey || e.metaKey) && e.code === "KeyA") {
         e.preventDefault();
         setSelected(new Set(visible.map((f) => f.id)));
@@ -1125,8 +810,7 @@ export default function DriveManager() {
   useEffect(() => {
     if (!menu) return;
     const close = (e: Event) => {
-      // The shade closes on click, so the tap cannot fall through to a file below.
-      if (!(e.target as HTMLElement).closest?.(".dm-menu, .dm-menu-shade")) setMenu(null);
+      if (!(e.target as HTMLElement).closest?.(".dm-menu")) setMenu(null);
     };
     // Scrolling inside the menu itself must not close it.
     const hide = (e: Event) => {
@@ -1170,7 +854,7 @@ export default function DriveManager() {
     setMenu({
       item,
       x: Math.max(8, Math.min(x, window.innerWidth - 228)),
-      y,
+      y: Math.max(8, Math.min(y, window.innerHeight - 390)),
     });
   const menuItem = (icon: string, label: string, action: () => void, disabled = false, danger = false) => (
     <button
@@ -1203,73 +887,53 @@ export default function DriveManager() {
     ["image", "تصویر", counts.image || 0],
     ["duplicate", "تکراری", duplicates.size],
   ] as const;
-  const title = {
-    search: `نتایج «${nav.q}»`, recent: "فایل‌های اخیر", starred: "ستاره‌دارها", shared: "اشتراک‌گذاری‌شده با من",
-    large: "حجیم‌ترین فایل‌ها", trash: "سطل زباله", folder: "",
-  }[nav.view];
-  const trashUsage = Number(info.quota?.usageInDriveTrash || 0);
-  const previewable = visible.filter((f) => previewKind(f) && canDownload(f));
+  const title = { search: `نتایج «${nav.q}»`, recent: "فایل‌های اخیر", trash: "سطل زباله", folder: "" }[nav.view];
   const progress = task ? Math.round(((task.done + task.part) / task.total) * 100) : 0;
   const allChecked = visible.length > 0 && visible.every((f) => selected.has(f.id));
 
   return (
-    <section className="dm dm-root" dir="rtl" aria-label="مدیریت گوگل درایو">
+    <section className="dm dm-root" dir="rtl" aria-label="مدیریت فایل‌های گوگل درایو">
       <div className="dm-top">
         <div className="dm-brand">
           <span className="dm-logo"><Icon name="drive" /></span>
           <div>
             <h2>مدیریت گوگل درایو</h2>
-            <p className="dm-muted dm-ellipsis" dir="auto">{info.user?.emailAddress || "انتقال مستقیم، بدون دانلود و آپلود مجدد"}</p>
+            <p className="dm-muted" dir="auto">{info.user?.emailAddress || "انتقال مستقیم، بدون دانلود و آپلود مجدد"}</p>
           </div>
-          <button className="dm-square dm-sync" aria-label="همگام‌سازی کتابخانه" title="همگام‌سازی کتابخانه" onClick={() => void sync()} disabled={busy}>
-            <Icon name="sync" /><span>همگام‌سازی کتابخانه</span>
-          </button>
         </div>
         {!!usage && (
           <div className="dm-quota">
             <div>
-              <bdi dir="ltr"><strong>{formatSize(usage)}</strong>{limit ? ` / ${formatSize(limit)}` : ""}</bdi>
-              <span>
-                فضای مصرف‌شده
-                {trashUsage > 0 && (
-                  <button className="dm-link" onClick={() => go("trash")}>زباله: <bdi dir="ltr">{formatSize(trashUsage)}</bdi></button>
-                )}
-              </span>
+              <span>فضای مصرف‌شده</span>
+              <strong dir="ltr">{formatSize(usage)} {limit ? `/ ${formatSize(limit)}` : ""}</strong>
             </div>
             {!!limit && (
               <div className={"dm-bar" + (percent > 90 ? " dm-bar-hot" : "")}><i style={{ width: percent + "%" }} /></div>
             )}
           </div>
         )}
+        <button className="dm-sync" onClick={() => void sync()} disabled={busy}>
+          <Icon name="sync" />همگام‌سازی کتابخانه
+        </button>
       </div>
 
       <div className="dm-body">
-        {/* Not <nav>: the site styles every nav as its fixed bottom bar. */}
         <div className="dm-side" role="navigation" aria-label="مکان‌ها">
-          <div className="dm-views">
-            {VIEWS.map(([view, icon, label]) => (
-              <button
-                key={view}
-                aria-current={view === "folder" ? nav.view === "folder" && !info.roots.some((r) => r.id === nav.id) : nav.view === view}
-                onClick={() => go(view)}
-                {...(view === "folder" ? dropTarget({ id: "root", name: "درایو من" }) : {})}
-              >
-                <Icon name={icon} />{label}
-              </button>
-            ))}
-          </div>
+          <button aria-current={nav.view === "folder" && list.path.length === 1 && !info.roots.some((r) => r.id === nav.id)} onClick={() => open("root")} {...dropTarget({ id: "root", name: "درایو من" })}>
+            <Icon name="drive" />درایو من
+          </button>
+          <button aria-current={nav.view === "recent"} onClick={() => go("recent")}><Icon name="clock" />اخیر</button>
+          <button aria-current={nav.view === "trash"} onClick={() => go("trash")}><Icon name="trash" />سطل زباله</button>
           {info.roots.length > 0 && <span className="dm-side-title">پوشه‌های کتابخانه</span>}
-          <div className="dm-roots">
-            {info.roots.map((r) => (
-              <button key={r.id} aria-current={nav.view === "folder" && list.folder?.id === r.id} onClick={() => open(r.id)} {...dropTarget(r)}>
-                <Icon name="folder" /><span dir="auto">{r.name}</span>
-              </button>
-            ))}
-          </div>
+          {info.roots.map((r) => (
+            <button key={r.id} aria-current={nav.view === "folder" && list.folder?.id === r.id} onClick={() => open(r.id)} {...dropTarget(r)}>
+              <Icon name="folder" /><span dir="auto">{r.name}</span>
+            </button>
+          ))}
         </div>
 
         <div
-          className={"dm-main" + (dropping ? " dm-dropping" : "") + (selectionMode ? " dm-selecting" : "")}
+          className={"dm-main" + (dropping ? " dm-dropping" : "")}
           onDragOver={(e) => {
             if (!e.dataTransfer.types.includes("Files")) return;
             e.preventDefault();
@@ -1294,7 +958,6 @@ export default function DriveManager() {
               role="search"
               onSubmit={(e) => {
                 e.preventDefault();
-                (document.activeElement as HTMLElement | null)?.blur();
                 const linked = parseFolderLink(query);
                 if (linked) open(linked);
                 else if (query.trim()) go("search", "root", query.trim());
@@ -1304,7 +967,6 @@ export default function DriveManager() {
               <input
                 aria-label="جست‌وجو"
                 placeholder="فیلتر؛ با Enter جست‌وجو در کل درایو یا باز کردن لینک پوشه"
-                enterKeyHint="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -1315,7 +977,7 @@ export default function DriveManager() {
               )}
             </form>
             <button onClick={newFolder} disabled={busy || !canAdd}><Icon name="plus" />پوشهٔ جدید</button>
-            <button className="dm-primary" onClick={() => picker.current?.click()} disabled={!canAdd || (busy && task?.title !== "آپلود")}>
+            <button className="dm-primary" onClick={() => picker.current?.click()} disabled={busy || !canAdd}>
               <Icon name="upload" />آپلود
             </button>
             <input
@@ -1329,76 +991,44 @@ export default function DriveManager() {
               }}
             />
           </div>
-          {query.trim() && (
-            <button
-              className="dm-everywhere"
-              onClick={() => {
-                const linked = parseFolderLink(query);
-                if (linked) open(linked);
-                else go("search", "root", query.trim());
-              }}
-            >
-              <Icon name="search" />
-              <span>{parseFolderLink(query) ? "باز کردن پوشهٔ این لینک" : <>جست‌وجوی «<bdi>{query.trim()}</bdi>» در کل درایو</>}</span>
-            </button>
-          )}
 
-          <div className="dm-head">
           <div className="dm-location">
             {nav.view === "folder" ? (
-              <>
-                {list.path.length > 1 && (
-                  <button className="dm-square dm-back" aria-label="پوشهٔ بالاتر" onClick={() => open(list.path[list.path.length - 2].id)}>
-                    <Icon name="back" />
-                  </button>
-                )}
-                <div className="dm-crumbs" role="navigation" aria-label="مسیر" ref={crumbs}>
-                  {list.path.map((c, i) => (
-                    <React.Fragment key={c.id}>
-                      {i > 0 && <span>‹</span>}
-                      <button aria-current={i === list.path.length - 1} onClick={() => open(c.id)} {...dropTarget(c)}>
-                        {c.name}
-                      </button>
-                    </React.Fragment>
-                  ))}
-                </div>
-              </>
+              <div className="dm-crumbs" role="navigation" aria-label="مسیر">
+                {list.path.map((c, i) => (
+                  <React.Fragment key={c.id}>
+                    {i > 0 && <span>‹</span>}
+                    <button aria-current={i === list.path.length - 1} onClick={() => open(c.id)} {...dropTarget(c)}>
+                      {c.name}
+                    </button>
+                  </React.Fragment>
+                ))}
+              </div>
             ) : (
-              <>
-                <button className="dm-square dm-back" aria-label="بازگشت به پوشه‌ها" onClick={() => open("root")}>
-                  <Icon name="back" />
-                </button>
-                <strong className="dm-heading" dir="auto">{title}</strong>
-              </>
+              <div className="dm-crumbs">
+                <strong dir="auto">{title}</strong>
+                <button onClick={() => open("root")}>بازگشت به پوشه‌ها</button>
+              </div>
             )}
-          </div>
-
-          <div className="dm-view">
-            <select aria-label="مرتب‌سازی" value={sort} onChange={(e) => setSort(e.target.value)}>
-              <option value="name">{SERVER_ORDER.includes(nav.view) ? "پیش‌فرض" : "نام"}</option>
-              <option value="date">تاریخ تغییر</option>
-              <option value="size">حجم</option>
-              <option value="duplicate">محتوای یکسان</option>
-            </select>
-            <button
-              className="dm-square"
-              aria-label={layout === "list" ? "نمای شبکه‌ای" : "نمای فهرست"}
-              title={layout === "list" ? "نمای شبکه‌ای" : "نمای فهرست"}
-              onClick={() => {
-                const next = layout === "list" ? "grid" : "list";
-                setLayout(next);
-                try {
-                  localStorage.setItem("okima-drive-layout", next);
-                } catch {}
-              }}
-            >
-              <Icon name={layout === "list" ? "grid" : "list"} />
-            </button>
-            <button className={"dm-square" + (list.loading ? " dm-busy" : "")} aria-label="بازخوانی" title="بازخوانی" disabled={list.loading} onClick={() => void load(nav, true)}>
-              <Icon name="refresh" />
-            </button>
-          </div>
-
+            <div className="dm-view">
+              <select aria-label="مرتب‌سازی" value={sort} onChange={(e) => setSort(e.target.value)}>
+                <option value="name">{nav.view === "recent" || inTrash ? "جدیدترین" : "نام"}</option>
+                <option value="date">تاریخ تغییر</option>
+                <option value="size">حجم</option>
+                <option value="duplicate">محتوای یکسان</option>
+              </select>
+              <button
+                className="dm-square"
+                aria-label={layout === "list" ? "نمای شبکه‌ای" : "نمای فهرست"}
+                title={layout === "list" ? "نمای شبکه‌ای" : "نمای فهرست"}
+                onClick={() => setLayout(layout === "list" ? "grid" : "list")}
+              >
+                <Icon name={layout === "list" ? "grid" : "list"} />
+              </button>
+              <button className="dm-square" aria-label="بازخوانی" title="بازخوانی" disabled={list.loading} onClick={() => void load(nav, true)}>
+                <Icon name="refresh" />
+              </button>
+            </div>
           </div>
 
           <div className="dm-chips dm-filters">
@@ -1406,7 +1036,7 @@ export default function DriveManager() {
               .filter(([k, , n]) => k === "all" || n > 0 || kind === k)
               .map(([k, label, n]) => (
                 <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
-                  {label}<em>{fa(n)}</em>
+                  {label}<em>{n.toLocaleString("fa-IR")}</em>
                 </button>
               ))}
           </div>
@@ -1415,9 +1045,9 @@ export default function DriveManager() {
             <div className={"dm-report" + (report.missing.length ? " dm-report-warn" : "")}>
               <Icon name="info" />
               <span>
-                قسمت‌های <bdi>{fa(report.first)}</bdi> تا <bdi>{fa(report.last)}</bdi>
+                قسمت‌های <bdi>{report.first.toLocaleString("fa-IR")}</bdi> تا <bdi>{report.last.toLocaleString("fa-IR")}</bdi>
                 {report.missing.length
-                  ? ` — جاافتاده: ${report.missing.slice(0, 30).map(fa).join("، ")}${report.missing.length > 30 ? " و…" : ""}`
+                  ? ` — جاافتاده: ${report.missing.slice(0, 30).map((n: number) => n.toLocaleString("fa-IR")).join("، ")}${report.missing.length > 30 ? " و…" : ""}`
                   : " — بدون جاافتادگی"}
               </span>
             </div>
@@ -1429,12 +1059,12 @@ export default function DriveManager() {
                 type="checkbox"
                 checked={allChecked}
                 disabled={!visible.length}
-                onChange={() => (allChecked ? clearSelection() : setSelected(new Set(visible.map((f) => f.id))))}
+                onChange={() => setSelected(allChecked ? new Set() : new Set(visible.map((f) => f.id)))}
               />
               انتخاب همه
             </label>
             <span className="dm-muted">
-              {fa(visible.length)} مورد{list.next ? " +" : ""}
+              {visible.length.toLocaleString("fa-IR")} مورد
               {list.loading && list.files.length > 0 ? " · در حال دریافت…" : ""}
             </span>
           </div>
@@ -1451,11 +1081,9 @@ export default function DriveManager() {
             </div>
           ) : !visible.length ? (
             <div className="dm-empty">
-              <Icon name={VIEWS.find(([v]) => v === nav.view)?.[1] || "search"} />
+              <Icon name={inTrash ? "trash" : "folder"} />
               <strong>{list.files.length ? "موردی با این فیلتر پیدا نشد" : "اینجا خالی است"}</strong>
-              {canAdd && !list.files.length && (
-                <button className="dm-primary" disabled={busy} onClick={() => picker.current?.click()}><Icon name="upload" />آپلود اولین فایل</button>
-              )}
+              {canAdd && !list.files.length && <span className="dm-muted">فایل‌ها را بکشید و اینجا رها کنید.</span>}
             </div>
           ) : (
             <ul className={layout === "grid" ? "dm-files dm-grid" : "dm-files"}>
@@ -1465,8 +1093,8 @@ export default function DriveManager() {
                 return (
                   <li
                     key={f.id}
-                    className={selected.has(f.id) ? "dm-selected" : menu?.item.id === f.id ? "dm-active" : ""}
-                    draggable={!busy && !inTrash && window.matchMedia("(pointer: fine)").matches}
+                    className={selected.has(f.id) ? "dm-selected" : ""}
+                    draggable={!busy && !inTrash}
                     onDragStart={(e) => {
                       dragged.current = selected.has(f.id) ? chosen : [f];
                       e.dataTransfer.setData("text/plain", f.name);
@@ -1474,7 +1102,7 @@ export default function DriveManager() {
                     onDragEnd={() => (dragged.current = [])}
                     onContextMenu={(e) => {
                       e.preventDefault();
-                      if (!press.current.touch) openMenu(f, e.clientX, e.clientY);
+                      openMenu(f, e.clientX, e.clientY);
                     }}
                     {...(type === "folder" && !inTrash ? dropTarget(f) : {})}
                   >
@@ -1484,36 +1112,23 @@ export default function DriveManager() {
                       checked={selected.has(f.id)}
                       onChange={(e) => toggle(f, (e.nativeEvent as MouseEvent).shiftKey)}
                     />
-                    <button
-                      className="dm-open"
-                      title={f.name}
-                      {...pressHandlers(f)}
-                      onClick={(e) => {
-                        if (press.current.fired) press.current.fired = false;
-                        else if (selectionMode || e.ctrlKey || e.metaKey || e.shiftKey) toggle(f, e.shiftKey);
-                        else activate(f);
-                      }}
-                    >
-                      <Thumb key={f.id + f.modifiedTime} item={f} />
+                    <button className="dm-open" onClick={() => activate(f)} title={f.name}>
+                      <span className={"dm-type dm-type-" + type}><Icon name={type} /></span>
                       <span className="dm-name">
                         <bdi>{f.name}</bdi>
                         <span className="dm-sub">
-                          {type === "folder" || f.shortcutDetails ? (
-                            <span>{f.shortcutDetails ? "میان‌بُر" : "پوشه"}</span>
-                          ) : (
-                            <bdi dir="ltr">{formatSize(f.size)}</bdi>
-                          )}
-                          <span>{date(f.modifiedTime)}</span>
+                          {KIND_LABEL[type]}
+                          {type !== "folder" && ` · ${formatSize(f.size)}`}
                         </span>
-                        {((!f.libraryRoot && f.inLibrary) || duplicates.has(f.id) || episode !== null) && (
-                          <span className="dm-badges">
-                            {!f.libraryRoot && f.inLibrary ? <b className="dm-badge-lib">در کتابخانه</b> : null}
-                            {duplicates.has(f.id) && <b className="dm-badge-dup">تکراری</b>}
-                            {episode !== null && <b>قسمت {fa(episode)}</b>}
-                          </span>
-                        )}
                       </span>
                     </button>
+                    <span className="dm-badges">
+                      {f.libraryRoot ? <b className="dm-badge-root">ریشه</b> : f.inLibrary ? <b className="dm-badge-lib">در کتابخانه</b> : null}
+                      {duplicates.has(f.id) && <b className="dm-badge-dup">تکراری</b>}
+                      {episode !== null && <b>قسمت {episode.toLocaleString("fa-IR")}</b>}
+                    </span>
+                    <span className="dm-col dm-size" dir="ltr">{type === "folder" ? "—" : formatSize(f.size)}</span>
+                    <span className="dm-col dm-date">{date(f.modifiedTime)}</span>
                     <button
                       className="dm-ghost dm-square dm-more"
                       aria-label={"گزینه‌های " + f.name}
@@ -1532,85 +1147,65 @@ export default function DriveManager() {
           )}
           {list.next && !list.loading && <button className="dm-load" onClick={() => void loadMore()}>نمایش بیشتر</button>}
           {dropping && <div className="dm-drop-hint"><Icon name="upload" />برای آپلود در «{list.folder?.name}» رها کنید</div>}
+
+          {chosen.length > 0 && !busy && (
+            <div className="dm-selection" role="toolbar" aria-label="عملیات انتخاب">
+              <div>
+                <strong>{chosen.length.toLocaleString("fa-IR")} انتخاب</strong>
+                <span dir="ltr">{chosenSize ? formatSize(chosenSize) : ""}</span>
+              </div>
+              {inTrash ? (
+                <button className="dm-primary" onClick={() => restore(chosen)}><Icon name="restore" />بازیابی</button>
+              ) : (
+                <>
+                  <button className="dm-primary" onClick={() => setDialog({ type: "picker", mode: "move", items: chosen })}><Icon name="move" />انتقال</button>
+                  <button onClick={() => setDialog({ type: "picker", mode: "copy", items: chosen })} disabled={chosen.every((f) => kindOf(f) === "folder")}><Icon name="copy" />کپی</button>
+                  <button onClick={() => setDialog({ type: "bulk", items: chosen })}><Icon name="edit" />تغییر نام</button>
+                  {chosen.some((f) => kindOf(f) === "folder") && (
+                    <button onClick={() => setDialog({ type: "picker", mode: "flat", items: chosen })}><Icon name="flat" />انتقال محتویات</button>
+                  )}
+                  <button className="dm-danger" onClick={() => trash(chosen)}><Icon name="trash" />حذف</button>
+                </>
+              )}
+              <button className="dm-ghost dm-square" aria-label="لغو انتخاب" onClick={() => setSelected(new Set())}><Icon name="close" /></button>
+            </div>
+          )}
         </div>
       </div>
 
-      {(task || (selectionMode && !busy)) && (
-        <div className="dm-dock">
-          {task && (
-            <div className="dm-task" role="status">
-              <div className="dm-task-head">
-                <strong>{task.title}</strong>
-                <span>
-                  {task.running ? `${fa(progress)}٪` : task.cancelled ? "لغو شد" : "پایان"}
-                  {" · "}{fa(task.done)} از {fa(task.total)}
-                </span>
-                {task.running ? (
-                  <button onClick={() => (cancel.current = true)}>توقف</button>
-                ) : (
-                  <button className="dm-ghost dm-square" aria-label="بستن" onClick={() => setTask(null)}><Icon name="close" /></button>
-                )}
-              </div>
-              <div className="dm-bar"><i style={{ width: progress + "%" }} /></div>
-              {task.running && (
-                <div className="dm-task-now">
-                  <bdi className="dm-muted dm-ellipsis">{task.current}</bdi>
-                  {task.speed > 0 && (
-                    <span className="dm-muted">
-                      <bdi dir="ltr">{formatSize(Math.round(task.speed))}/s</bdi>
-                      {task.left > 0 && ` · ${formatDuration(task.left)} مانده`}
-                    </span>
-                  )}
-                </div>
+      {task && (
+        <div className="dm-task" role="status">
+          <div className="dm-task-head">
+            <strong>{task.title}</strong>
+            <span>
+              {task.running ? `${progress.toLocaleString("fa-IR")}٪` : task.cancelled ? "لغو شد" : "پایان"}
+              {" · "}{task.done.toLocaleString("fa-IR")} از {task.total.toLocaleString("fa-IR")}
+            </span>
+            {task.running ? (
+              <button onClick={() => (cancel.current = true)}>توقف</button>
+            ) : (
+              <button className="dm-ghost dm-square" aria-label="بستن" onClick={() => setTask(null)}><Icon name="close" /></button>
+            )}
+          </div>
+          <div className="dm-bar"><i style={{ width: progress + "%" }} /></div>
+          {task.running && <bdi className="dm-muted dm-ellipsis">{task.current}</bdi>}
+          {task.failed.length > 0 && (
+            <details open={!task.running}>
+              <summary>خطاها ({task.failed.length.toLocaleString("fa-IR")})</summary>
+              {task.failed.map((f, i) => (
+                <p key={i}><bdi>{f.job.label}</bdi> — {f.message}</p>
+              ))}
+              {!task.running && (
+                <button onClick={() => void run(task.title, task.failed.map((f) => f.job), 1)}>تلاش دوبارهٔ ناموفق‌ها</button>
               )}
-              {task.failed.length > 0 && (
-                <details open={!task.running}>
-                  <summary>خطاها ({fa(task.failed.length)})</summary>
-                  {task.failed.map((f, i) => (
-                    <p key={i}><bdi>{f.job.label}</bdi> — {f.message}</p>
-                  ))}
-                  {!task.running && (
-                    <button onClick={() => void run(task.title, task.failed.map((f) => f.job), 1)}>تلاش دوبارهٔ ناموفق‌ها</button>
-                  )}
-                </details>
-              )}
-            </div>
-          )}
-          {selectionMode && !busy && (
-            <div className="dm-selection" role="toolbar" aria-label="عملیات انتخاب">
-              <div className="dm-selection-head">
-                <strong>{fa(chosen.length)} انتخاب</strong>
-                <bdi dir="ltr" className="dm-muted">{chosenSize ? formatSize(chosenSize) : ""}</bdi>
-                <button className="dm-ghost dm-square" aria-label="لغو انتخاب" onClick={clearSelection}><Icon name="close" /></button>
-              </div>
-              <div className="dm-actions">
-                {inTrash ? (
-                  <button className="dm-primary" disabled={!chosen.length} onClick={() => restore(chosen)}><Icon name="restore" />بازیابی</button>
-                ) : (
-                  <>
-                    <button disabled={!chosen.length} onClick={() => setDialog({ type: "picker", mode: "move", items: chosen })}><Icon name="move" />انتقال</button>
-                    <button disabled={chosen.every((f) => kindOf(f) === "folder")} onClick={() => setDialog({ type: "picker", mode: "copy", items: chosen })}><Icon name="copy" />کپی</button>
-                    <button disabled={!chosen.length} onClick={() => setDialog({ type: "bulk", items: chosen })}><Icon name="edit" />تغییر نام</button>
-                    {chosen.some((f) => kindOf(f) === "folder") && (
-                      <button onClick={() => setDialog({ type: "picker", mode: "flat", items: chosen })}><Icon name="flat" />محتویات</button>
-                    )}
-                    <button className="dm-danger" disabled={!chosen.length} onClick={() => trash(chosen)}><Icon name="trash" />حذف</button>
-                  </>
-                )}
-              </div>
-            </div>
+            </details>
           )}
         </div>
       )}
 
       {menu &&
         createPortal(
-          <>
-          <div className="dm dm-menu-shade" onClick={() => setMenu(null)} />
-          <div className="dm dm-menu" role="menu" dir="rtl" style={{ left: menu.x, top: menu.y }} ref={(el) => {
-            // Use the real height, so a short menu stays next to its row.
-            if (el) el.style.top = Math.max(8, Math.min(menu.y, window.innerHeight - el.offsetHeight - 8)) + "px";
-          }}>
+          <div className="dm dm-menu" role="menu" dir="rtl" style={{ left: menu.x, top: menu.y }}>
             {inTrash ? (
               <>
                 {menuItem("restore", "بازیابی", () => restore([menu.item]), busy)}
@@ -1619,8 +1214,6 @@ export default function DriveManager() {
             ) : (
               <>
                 {kindOf(menu.item) === "folder" && menuItem("folder", "باز کردن", () => open(menu.item.id))}
-                {previewKind(menu.item) && canDownload(menu.item) && menuItem("eye", "پیش‌نمایش", () => setDialog({ type: "preview", item: menu.item }))}
-                {kindOf(menu.item) !== "folder" && canDownload(menu.item) && menuItem("download", "دانلود", () => download(menu.item))}
                 {menuItem("info", "جزئیات", () => setDialog({ type: "details", item: menu.item }))}
                 {nav.view !== "folder" && menu.item.parents?.[0] && menuItem("folder", "رفتن به محل فایل", () => open(menu.item.parents![0]))}
                 {menuItem("edit", "تغییر نام", () => rename(menu.item), busy)}
@@ -1631,8 +1224,7 @@ export default function DriveManager() {
                 {menuItem("trash", "حذف", () => trash([menu.item]), busy || !!menu.item.libraryRoot, true)}
               </>
             )}
-          </div>
-          </>,
+          </div>,
           document.body,
         )}
 
@@ -1651,7 +1243,10 @@ export default function DriveManager() {
           items={dialog.items}
           onClose={() => setDialog(null)}
           onApply={(plan) =>
-            void run("تغییر نام گروهی", plan.map((p) => renameJob(p.file, p.name)))
+            void run("تغییر نام گروهی", plan.map((p) => ({
+              label: p.file.name,
+              run: () => post({ action: "rename", id: p.file.id, name: p.name }),
+            })))
           }
         />
       )}
@@ -1669,33 +1264,21 @@ export default function DriveManager() {
           </div>
         </Modal>
       )}
-      {dialog?.type === "preview" && (
-        <Preview
-          item={dialog.item}
-          items={previewable}
-          onShow={(item) => setDialog({ type: "preview", item })}
-          onClose={() => setDialog(null)}
-          onInfo={() => setDialog({ type: "details", item: dialog.item })}
-        />
-      )}
       {dialog?.type === "details" && (
         <Modal title="جزئیات" onClose={() => setDialog(null)}>
           <div className="dm-detail-head">
-            <Thumb key={dialog.item.id} item={dialog.item} />
+            <span className={"dm-type dm-type-" + kindOf(dialog.item)}><Icon name={kindOf(dialog.item)} /></span>
             <bdi>{dialog.item.name}</bdi>
           </div>
           <dl>
             <dt>نوع</dt><dd dir="auto">{KIND_LABEL[kindOf(dialog.item)]}</dd>
-            <dt>حجم</dt><dd><bdi dir="ltr">{formatSize(dialog.item.size)}</bdi></dd>
+            <dt>حجم</dt><dd dir="auto">{formatSize(dialog.item.size)}</dd>
             <dt>آخرین تغییر</dt><dd>{date(dialog.item.modifiedTime)}</dd>
             <dt>کتابخانه</dt><dd>{dialog.item.inLibrary || dialog.item.libraryRoot ? "استفاده می‌شود" : "ثبت نشده"}</dd>
             <dt>شناسه</dt><dd dir="ltr"><code>{dialog.item.id}</code></dd>
           </dl>
           <div className="dm-modal-actions">
             <button onClick={() => void copyText(dialog.item.id)}>کپی شناسه</button>
-            {kindOf(dialog.item) !== "folder" && canDownload(dialog.item) && !inTrash && (
-              <a className="dm-button" href={contentUrl(dialog.item, true)} download={dialog.item.name}><Icon name="download" />دانلود</a>
-            )}
             {dialog.item.webViewLink && (
               <a className="dm-button dm-primary" href={dialog.item.webViewLink} target="_blank" rel="noreferrer">
                 <Icon name="external" />باز کردن در گوگل
@@ -1706,19 +1289,7 @@ export default function DriveManager() {
       )}
       {toast &&
         createPortal(
-          <div className={"dm dm-toast" + (toast.bad ? " dm-toast-bad" : "")} role="status" dir="rtl">
-            <span>{toast.text}</span>
-            {toast.undo && (
-              <button
-                onClick={() => {
-                  setToast(null);
-                  toast.undo!();
-                }}
-              >
-                <Icon name="restore" />بازگردانی
-              </button>
-            )}
-          </div>,
+          <div className={"dm dm-toast" + (toast.bad ? " dm-toast-bad" : "")} role="status" dir="rtl">{toast.text}</div>,
           document.body,
         )}
     </section>
