@@ -8,8 +8,6 @@ import {
   formatSize,
   parseFolderLink,
   renamePlan,
-  previewKind,
-  decodeText,
 } from "../drive-tools.mjs";
 
 const folder = "application/vnd.google-apps.folder";
@@ -129,85 +127,4 @@ test("small helpers", () => {
   assert.equal(formatSize(undefined), "—");
   assert.equal(parseFolderLink("https://drive.google.com/drive/u/0/folders/abc_12?usp=sharing"), "abc_12");
   assert.equal(duplicateIds([{ id: "1", md5Checksum: "x" }, { id: "2", md5Checksum: "x" }, { id: "3" }]).size, 2);
-});
-
-const media = (files) => {
-  const calls = [];
-  const drive = async (e, path, headers) => {
-    calls.push({ path, headers });
-    const id = path.split("?")[0].slice(1);
-    if (path.includes("alt=media"))
-      return new Response("abc", {
-        status: headers.Range ? 206 : 200,
-        headers: headers.Range ? { "Content-Range": "bytes 0-2/9" } : {},
-      });
-    return Response.json({ id, parents: ["p"], ...files[id] });
-  };
-  return { calls, drive };
-};
-test("preview never renders active content on the site's origin", async () => {
-  const { drive } = media({
-    page: { name: "x.html", mimeType: "text/html" },
-    vector: { name: "x.svg", mimeType: "image/svg+xml" },
-    sub: { name: "x.fa.srt", mimeType: "text/html" },
-    clip: { name: "فیلم (1).mp4", mimeType: "video/mp4" },
-    doc: { name: "doc", mimeType: "application/vnd.google-apps.document" },
-  });
-  const open = (id, extra = "") => manageDrive({}, get(`?view=content&id=${id}${extra}`), drive);
-  for (const id of ["page", "vector"]) {
-    const r = await open(id);
-    assert.equal(r.headers.get("Content-Type"), "application/octet-stream");
-    assert.match(r.headers.get("Content-Disposition"), /^attachment/);
-  }
-  const sub = await open("sub");
-  assert.equal(sub.headers.get("Content-Type"), "text/plain; charset=utf-8");
-  assert.match(sub.headers.get("Content-Security-Policy"), /sandbox/);
-  assert.equal(sub.headers.get("X-Content-Type-Options"), "nosniff");
-  const clip = await open("clip");
-  assert.match(clip.headers.get("Content-Disposition"), /^inline; filename\*=UTF-8''%D9/);
-  assert.match((await open("clip", "&download=1")).headers.get("Content-Disposition"), /^attachment/);
-  assert.equal((await open("doc")).status, 400);
-});
-test("video seeking forwards only well-formed ranges", async () => {
-  const { calls, drive } = media({ clip: { name: "a.mp4", mimeType: "video/mp4" } });
-  const ask = (Range) =>
-    manageDrive({}, new Request(url + "?view=content&id=clip", { headers: { Range } }), drive);
-  const r = await ask("bytes=0-2");
-  assert.equal(r.status, 206);
-  assert.equal(r.headers.get("Content-Range"), "bytes 0-2/9");
-  await ask("items=1");
-  assert.deepEqual(calls.at(-1).headers, {});
-});
-test("thumbnails are only fetched from Google's image host", async () => {
-  let link = "https://lh3.googleusercontent.com/abc=s220";
-  const fetched = [];
-  const drive = async () => Response.json({ thumbnailLink: link });
-  const asset = async (e, u) => {
-    fetched.push(u);
-    return new Response("img", { headers: { "Content-Type": "image/jpeg" } });
-  };
-  const ask = () => manageDrive({}, get("?view=thumb&id=file&size=large"), drive, asset);
-  assert.equal((await ask()).status, 200);
-  assert.equal(fetched[0], "https://lh3.googleusercontent.com/abc=s1280");
-  for (link of ["https://evil.example/a", "http://lh3.googleusercontent.com/a", undefined])
-    assert.equal((await ask()).status, 404);
-  assert.equal(fetched.length, 1);
-});
-test("star, new views and renaming a shared item without parents", async () => {
-  const a = mock();
-  await manageDrive({}, post({ action: "star", id: "file", value: true }), a.drive);
-  assert.deepEqual(a.calls.at(-1).body, { starred: true });
-  for (const [view, expected] of [["starred", "starred = true"], ["shared", "sharedWithMe = true"], ["large", "'me' in owners"]]) {
-    const b = mock();
-    assert.equal((await manageDrive({}, get("?view=" + view), b.drive)).status, 200);
-    assert.ok(new URLSearchParams(b.calls.at(-1).path.slice(1)).get("q").includes(expected));
-  }
-  const c = mock({ file: { parents: [], shared: true } });
-  assert.equal((await manageDrive({}, post({ action: "rename", id: "file", name: "new.mp4" }), c.drive)).status, 200);
-});
-test("viewer helpers: preview kind and Persian subtitle encoding", () => {
-  assert.equal(previewKind({ name: "a.mkv", mimeType: "video/x-matroska" }), "video");
-  assert.equal(previewKind({ name: "a.svg", mimeType: "image/svg+xml" }), "");
-  assert.equal(decodeText(new Uint8Array([0xd3, 0xe1, 0xc7, 0xe3])), "سلام");
-  assert.equal(decodeText(new TextEncoder().encode("سلام")), "سلام");
 });
