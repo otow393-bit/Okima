@@ -506,6 +506,22 @@ export default function DriveManager() {
     void load(nav);
   }, [nav, load]);
 
+  // Keeps the open folder current without clearing the selection or flashing.
+  useEffect(() => {
+    if (nav.view !== "folder" || list.loading || dialog || menu || task?.running) return;
+    let live = true, working = false;
+    const timer = window.setInterval(async () => {
+      if (working || document.hidden || dragged.current.length) return;
+      working = true;
+      const ticket = request.current;
+      try {
+        const fresh = await listFolder(nav.id);
+        if (live && ticket === request.current) setList({ ...fresh, loading: false, error: "" });
+      } catch {} finally { working = false; }
+    }, 10000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [nav, list.loading, dialog, menu, task?.running]);
+
   const go = (view: View, id = "root", q = "") => {
     setQuery("");
     setKind("all");

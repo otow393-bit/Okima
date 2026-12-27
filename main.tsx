@@ -3266,11 +3266,11 @@ function Editor() {
         <button
           key={i}
           type="button" className="ok-meta-hit"
-          onClick={() => {
-            set((old) => ({
+          onClick={async () => {
+            const apply = (data: Row) => set((old) => ({
               ...old,
               ...Object.fromEntries(
-                Object.entries(x).filter(
+                Object.entries(data).filter(
                   ([, value]) =>
                     value != null &&
                     value !== "" &&
@@ -3278,7 +3278,17 @@ function Editor() {
                 ),
               ),
             }));
+            apply(x);
             results([]);
+            try {
+              const more = await api("admin/search-details?" + new URLSearchParams(
+                Object.fromEntries(["source", "ref", "title", "aliases", "year", "genres", "studio"]
+                  .map((k) => [k, String(x[k] ?? "").slice(0, 300)]).concat([["movie", x.movie ? "1" : ""]]))));
+              apply(more);
+              if (!more.studio || !more.genres) toast("استودیو یا ژانر این اثر در منابع پیدا نشد؛ دستی وارد کن.");
+            } catch {
+              toast("دریافت استودیو و ژانر انجام نشد؛ دوباره نتیجه را انتخاب کن.");
+            }
           }}
         >
           {x.cover && <img src={x.cover} alt="" loading="lazy" referrerPolicy="no-referrer" />}
@@ -3654,6 +3664,21 @@ function Admin() {
       toast(e instanceof Error ? e.message : "حذف انجام نشد؛ دوباره تلاش کنید.");
     } finally { setDeleting(""); }
   }
+  // Checks Google Drive every 10 seconds while the panel is visible.
+  effect(() => {
+    let busy = false;
+    const run = async () => {
+      if (busy || document.hidden || !navigator.onLine) return;
+      busy = true;
+      try {
+        const r = await api("admin/auto-sync", {});
+        if (r.added || r.changed) { refresh(); reload(); }
+      } catch {} finally { busy = false; }
+    };
+    void run();
+    const timer = window.setInterval(run, 10000);
+    return () => window.clearInterval(timer);
+  }, [refresh, reload]);
   if (id === "users")
     return (
       <>

@@ -1,4 +1,5 @@
 import { search, clean } from "./anime.mjs";
+import { faGenres, faStudio } from "./persian.mjs";
 const norm = (s) =>
   String(s || "")
     .normalize("NFKC")
@@ -161,6 +162,8 @@ export async function enrich(env, name, meta) {
     } catch (e) {
       console.warn("Gemini translation failed", String(e));
     }
+  if (v.genres) v.genres = faGenres(v.genres);
+  if (v.studio) v.studio = faStudio(v.studio);
   const out = { ...meta };
   for (const [k, val] of Object.entries(v))
     if (

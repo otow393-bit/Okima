@@ -94,9 +94,55 @@ export async function mergeDuplicates(db) {
   return merged;
 }
 
+// A folder that only groups movies: every item inside it is its own title.
+export const isMovieFolder = (name) =>
+  /^(?:(?:انیمه ?)?(?:فیلم(?: ?ها)?(?: ?ی)? ?)?سینمایی(?: ?ها)?|فیلم(?: ?ها)?|(?:anime )?(?:movies?|films?))$/i
+    .test(String(name).replace(/[_.\u200c-]+/g, " ").replace(/\s+/g, " ").trim());
+const MOVIE_WORD = /(?:\bmovie\b|\bfilm\b|gekij|劇場|سینمایی|(?:^|[\s_.])فیلم(?=[\s_.]|$))/i;
+const EPISODE_MARK = /(?:\bs\d{1,2}[ ._-]?e\d{1,3}\b|\b(?:e|ep|episode)[ ._-]?\d{1,4}\b|قسمت\s*[\d۰-۹]+| - (?!(?:19|20)\d\d)\d{1,4}(?:v\d)?(?=\s*(?:[\[(.]|$))|\[\d{2,3}\])/i;
+const stem = (name) =>
+  clean(name.replace(/\.(?:m3u8|m4v)$/i, ""))
+    .replace(/[۰-۹٠-٩]/g, (x) => String(x.charCodeAt(0) % 16))
+    .replace(/\b(?:480p|4k|x26[45]|10bit|dub(?:bed)?|sub(?:bed)?|softsub|hardsub|dual(?: audio)?|fa|farsi|per|en|eng|ja|jp|jpn)\b|دوبله|زیرنویس|فارسی|\(?\b(?:19|20)\d\d\b\)?/gi, " ")
+    .replace(/[\s-]+/g, " ").trim();
+// true: a movie, false: a series, null: not enough evidence to change anything.
+export function movieVerdict(folder, files, hasSubfolders = false) {
+  if (!files.length) return null;
+  if ([folder, ...files].some((f) => EPISODE_MARK.test(f))) return false;
+  const keyword = MOVIE_WORD.test(folder) || files.some((f) => MOVIE_WORD.test(f));
+  if (new Set(files.map((f) => norm(stem(f)))).size > 1) return false;
+  if (hasSubfolders) return keyword || null;
+  // "Naruto 01" is an episode; the 3 of "Toy Story 3" belongs to the title.
+  const found = stem(files[0]).match(/(?:^| )(\d{1,3})$|^(0\d{1,2}) /);
+  const n = found?.[1] || found?.[2];
+  return keyword || !n || norm(folder).includes(n) ? true : null;
+}
+async function classify(db, show, folder) {
+  const rows = await db.all("SELECT name,season,ep FROM media WHERE show=? AND active=1 AND kind='video' AND name NOT GLOB '*_variant*' LIMIT 200", show);
+  // Several episode numbers (for example one HLS folder each) are never one movie.
+  if (new Set(rows.map((x) => x.season + ":" + x.ep)).size > 1 && !MOVIE_WORD.test(folder)) return;
+  const files = rows.map((x) => x.name);
+  const sub = await db.one("SELECT 1 FROM dirs WHERE show=? AND dir LIKE '/%/%' AND lower(dir) NOT GLOB '*sub*' AND lower(dir) NOT GLOB '*font*' AND dir NOT LIKE '%زیرنویس%' LIMIT 1", show);
+  const movie = movieVerdict(folder, files, !!sub);
+  if (movie === null) return;
+  // A title edited in the panel keeps the owner's choice.
+  const changed = await db.run("UPDATE shows SET meta=json_set(meta,'$.movie',json(?)) WHERE id=? AND coalesce(json_extract(meta,'$.manual'),0)=0 AND coalesce(json_extract(meta,'$.movie'),0)<>?", String(movie), show, +movie);
+  if (movie && changed.meta.changes)
+    await db.run("UPDATE media SET season=1,ep=1 WHERE show=? AND coalesce(manual,0)=0", show);
+}
+const ensureMovieDirs = (db) => db.run("CREATE TABLE IF NOT EXISTS movie_dirs(id TEXT PRIMARY KEY, root TEXT)");
+// Remembers a movie folder and drops the single "series" made from it earlier.
+// Media rows stay (watch history) and are re-attached by the next folder page.
+async function registerMovieDir(db, id, root) {
+  await ensureMovieDirs(db);
+  await db.run("INSERT OR REPLACE INTO movie_dirs VALUES(?,?)", id, root);
+  const old = await db.one("SELECT id FROM shows WHERE source=? AND coalesce(json_extract(meta,'$.manual'),0)=0", id);
+  if (old) await db.batch(["dirs", "fav"].map((t) => db.stmt(`DELETE FROM ${t} WHERE show=?`, old.id)).concat(db.stmt("DELETE FROM shows WHERE id=?", old.id)));
+}
+
 // Finds or creates the show for a folder or video directly inside a root
 // folder. A published show with the same name wins over a draft.
-async function registerEntry(env, db, f, folder) {
+async function registerEntry(env, db, f, folder, inMovies = false) {
   const old = await db.one(
     "SELECT (SELECT id FROM shows WHERE source=?) id,(SELECT name FROM shows WHERE source=?) name,(SELECT meta FROM shows WHERE source=?) meta,EXISTS(SELECT 1 FROM removed_sources WHERE source=?) removed",
     f.id, f.id, f.id, f.id,
@@ -113,7 +159,7 @@ async function registerEntry(env, db, f, folder) {
     const key = showKey(f.name);
     linked = (await db.all("SELECT id,name,meta FROM shows ORDER BY hidden"))
       // An unnumbered loose file next to a series is a separate movie.
-      .find((x) => showKey(x.name) === key && (folder || /\d/.test(f.name.replace(/\.\w+$/, "")) || JSON.parse(x.meta || "{}").movie));
+      .find((x) => showKey(x.name) === key && (inMovies ? JSON.parse(x.meta || "{}").movie : folder || /\d/.test(f.name.replace(/\.\w+$/, "")) || JSON.parse(x.meta || "{}").movie));
   }
   if (linked) {
     show = linked.id;
@@ -126,7 +172,7 @@ async function registerEntry(env, db, f, folder) {
   } else {
     const seed = Object.hasOwn(catalog, name) ? catalog[name] : {};
     const prior = await db.one("SELECT payload FROM titles WHERE drive_id=?", f.id);
-    meta = { title: name, movie: !folder && !/(?:s\d+e\d+|\bep?\d+|قسمت\s*\d+| - \d+)/i.test(f.name), ...seed, ...JSON.parse(prior?.payload || "{}") };
+    meta = { title: name, movie: inMovies || (folder ? MOVIE_WORD.test(f.name) : !EPISODE_MARK.test(f.name)), ...seed, ...JSON.parse(prior?.payload || "{}") };
     // The exclusion is checked again inside the write, so deletion while
     // this page is in flight cannot recreate the show.
     const row = await db.one(
@@ -139,7 +185,7 @@ async function registerEntry(env, db, f, folder) {
     meta = JSON.parse(row.meta || "{}");
   }
   const needsMeta = env.AUTO_IMPORT !== "off" && !meta.manual && (!meta.automatic || (env.GEMINI_API_KEY && !meta.metadataLocalized));
-  return { show, name, needsMeta };
+  return { show, name, needsMeta, movie: !!meta.movie };
 }
 
 const FOLDER = "application/vnd.google-apps.folder";
@@ -169,6 +215,8 @@ export async function addNewFiles(env, db) {
   await ensureDirScan(db);
   await ensureRemovalTable(db);
   const roots = driveRoots(env);
+  await ensureMovieDirs(db);
+  const movieDirs = new Map((await db.all("SELECT id,root FROM movie_dirs")).map((x) => [x.id, x.root]));
   const ids = JSON.stringify([...new Set(found.flatMap((f) => [f.id, f.parents[0]]))]);
   const dirs = new Map((await db.all("SELECT id,root,show,dir FROM dirs WHERE id IN (SELECT value FROM json_each(?)) AND EXISTS(SELECT 1 FROM dir_scan g WHERE g.id=dirs.id AND g.root=dirs.root)", ids)).map((x) => [x.id, x]));
   const known = new Set((await db.all("SELECT drive FROM media WHERE drive IN (SELECT value FROM json_each(?))", ids)).map((x) => x.drive));
@@ -183,12 +231,14 @@ export async function addNewFiles(env, db) {
       if (dirs.has(f.id)) continue;
       const parent = dirs.get(f.parents[0]);
       let row;
+      const top = movieDirs.get(f.parents[0]);
+      if (isMovieFolder(f.name)) continue; // the full scan handles movie folders
       if (parent) row = { id: f.id, root: parent.root, show: parent.show, dir: parent.dir + "/" + f.name };
-      else if (roots.includes(f.parents[0]) && registered < 3) {
+      else if ((top || roots.includes(f.parents[0])) && registered < 3) {
         registered++;
-        const entry = await registerEntry(env, db, f, true);
+        const entry = await registerEntry(env, db, f, true, !!top);
         if (entry) {
-          row = { id: f.id, root: f.parents[0], show: entry.show, dir: "/" + f.name };
+          row = { id: f.id, root: top || f.parents[0], show: entry.show, dir: "/" + f.name };
           if (entry.needsMeta) metaJobs.push(entry);
         }
       }
@@ -204,18 +254,21 @@ export async function addNewFiles(env, db) {
     if (f.mimeType === FOLDER || known.has(f.id)) continue;
     const parent = f.parents[0];
     let dir = dirs.get(parent);
-    if (!dir && roots.includes(parent) && registered < 3 && parse(f.name).kind === "video") {
+    const top = movieDirs.get(parent);
+    let movie = false;
+    if (!dir && (top || roots.includes(parent)) && registered < 3 && parse(f.name).kind === "video") {
       registered++;
-      const entry = await registerEntry(env, db, f, false);
+      const entry = await registerEntry(env, db, f, false, !!top);
       if (entry) {
-        dir = { root: parent, show: entry.show, dir: "" };
+        dir = { root: top || parent, show: entry.show, dir: "" };
+        movie = entry.movie;
         if (entry.needsMeta) metaJobs.push(entry);
       }
     }
     if (!dir?.show || !roots.includes(dir.root)) continue;
     const info = parse(f.name, dir.dir);
     if (!["video", "sub", "part"].includes(info.kind)) continue;
-    media.push([uuid(), f.id, dir.show, f.name, info.season, info.ep, info.version, info.kind,
+    media.push([uuid(), f.id, dir.show, f.name, movie ? 1 : info.season, movie ? 1 : info.ep, info.version, info.kind,
       +f.size || 0, f.md5Checksum || null, dir.root, parent]);
   }
   if (newDirs.length) {
@@ -266,6 +319,54 @@ export async function autoSync(env, db) {
     JSON.stringify({ at: error ? prior?.at || 0 : now(), added, error }),
   );
   return added;
+}
+// Cheap check of Google Drive's change feed; safe to call every few seconds.
+export async function watchDrive(env, db) {
+  await db.run("CREATE TABLE IF NOT EXISTS app_settings(k TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  const saved = Object.fromEntries((await db.all("SELECT k,value FROM app_settings WHERE k IN ('changes_token','rescan','full_scan')")).map((x) => [x.k, x.value]));
+  const set = (k, v) => db.run("INSERT OR REPLACE INTO app_settings VALUES(?,?)", k, String(v));
+  const call = async (path) => {
+    const r = await drive(env, "/../changes" + path);
+    if (!r.ok) throw Error("Drive changes " + r.status);
+    return r.json();
+  };
+  let token = saved.changes_token, dirty = +saved.rescan || 0, added = 0, changed = 0;
+  if (!token) {
+    token = (await call("/startPageToken?supportsAllDrives=true")).startPageToken;
+    if (!token) return { added, changed };
+    await set("changes_token", token);
+    dirty = 1;
+  } else {
+    const page = await call("?" + new URLSearchParams({
+      pageToken: token, pageSize: "200", supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+      fields: "nextPageToken,newStartPageToken,changes(fileId,removed,file(trashed,parents))",
+    }));
+    const changes = (page.changes || []).filter((c) => c.fileId);
+    if (changes.length) {
+      await ensureDirScan(db);
+      await ensureMovieDirs(db);
+      const ids = JSON.stringify(changes.flatMap((c) => [c.fileId, ...(c.file?.parents || [])]));
+      const list = "(SELECT value FROM json_each(?1))";
+      const known = new Set([...driveRoots(env), ...(await db.all(
+        `SELECT id FROM dirs WHERE id IN ${list} UNION SELECT drive FROM media WHERE drive IN ${list} UNION SELECT source FROM shows WHERE source IN ${list} UNION SELECT id FROM movie_dirs WHERE id IN ${list}`, ids,
+      )).map((x) => x.id)]);
+      const ours = changes.filter((c) => known.has(c.fileId) || c.file?.parents?.some((p) => known.has(p)));
+      changed = ours.length;
+      const gone = ours.filter((c) => c.removed || c.file?.trashed).map((c) => c.fileId);
+      if (gone.length) await db.run("UPDATE media SET active=0 WHERE active=1 AND drive IN (SELECT value FROM json_each(?))", JSON.stringify(gone));
+      if (changed) { added = await addNewFiles(env, db); dirty = 1; }
+    }
+    const next = page.nextPageToken || page.newStartPageToken;
+    if (next && next !== token) await set("changes_token", next);
+  }
+  // Moves and renames need a full pass, at most one per minute.
+  if (dirty && now() - (+saved.full_scan || 0) >= 60000 && !(await db.one("SELECT 1 FROM jobs WHERE task LIKE 'scan:%' LIMIT 1"))) {
+    await start(env, db);
+    await set("full_scan", now());
+    dirty = 0;
+  }
+  if (dirty !== (+saved.rescan || 0)) await set("rescan", dirty);
+  return { added, changed };
 }
 const ORDINALS = ["", "اول", "دوم", "سوم", "چهارم", "پنجم", "ششم", "هفتم", "هشتم", "نهم", "دهم", "یازدهم", "دوازدهم",
   "سیزدهم", "چهاردهم", "پانزدهم", "شانزدهم", "هفدهم", "هجدهم", "نوزدهم", "بیستم"];
@@ -555,7 +656,8 @@ async function scan(env, db, d) {
   const page = await r.json(),
     rows = { dirs: [], jobs: [], media: [] };
   if (!Array.isArray(page.files)) throw Error("Invalid Drive response");
-  if (d.show && !(await db.one("SELECT 1 FROM shows WHERE id=?", d.show))) return;
+  const current = d.show ? await db.one("SELECT json_extract(meta,'$.movie') movie FROM shows WHERE id=?", d.show) : null;
+  if (d.show && !current) return;
   const uniqueFiles = new Map(page.files.filter(f => f?.id).map(f => [f.id, f]));
   for (let f of uniqueFiles.values()) {
     let folder = f.mimeType === "application/vnd.google-apps.folder",
@@ -568,12 +670,18 @@ async function scan(env, db, d) {
       continue;
     }
     if (!folder && info.kind === "ignore") continue;
-    let show = d.show;
+    if (folder && isMovieFolder(f.name)) {
+      await registerMovieDir(db, f.id, d.root);
+      await enqueue(db, "scan:" + f.id, { root: d.root, parent: f.id, dir: "", stamp: d.stamp, movies: true });
+      continue;
+    }
+    let show = d.show, movie = !!current?.movie;
     if (!show) {
       if (!folder && info.kind !== "video") continue;
-      const entry = await registerEntry(env, db, f, folder);
+      const entry = await registerEntry(env, db, f, folder, !!d.movies);
       if (!entry) continue;
       show = entry.show;
+      movie = entry.movie;
       if (entry.needsMeta)
         rows.jobs.push(["meta:" + show, JSON.stringify({show, name: entry.name}), show]);
     }
@@ -581,6 +689,7 @@ async function scan(env, db, d) {
       const data = {
         ...d,
         show,
+        movies: undefined,
         parent: f.id,
         dir: d.dir + "/" + f.name,
         token: null,
@@ -589,13 +698,14 @@ async function scan(env, db, d) {
       rows.jobs.push(["scan:" + f.id, JSON.stringify(data), show]);
     } else {
       rows.media.push([
-        uuid(), f.id, show, f.name, info.season, info.ep, info.version,
+        uuid(), f.id, show, f.name, movie ? 1 : info.season, movie ? 1 : info.ep, info.version,
         info.kind, +f.size || 0, f.md5Checksum || null,
       ]);
     }
   }
   await savePage(db, d, rows);
   if (page.nextPageToken) return { ...d, token: page.nextPageToken };
+  if (d.show && rows.media.length && /^\/[^/]+$/.test(d.dir)) await classify(db, d.show, d.dir.slice(1));
 }
 export async function tick(env, db, scansOnly = false, onlyId = null, othersOnly = false, driveOnly = false) {
   const job = await db.one(

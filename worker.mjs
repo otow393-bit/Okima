@@ -6,7 +6,7 @@ import { telegramLogin, telegramConfig, telegramWebhook, clearTelegramCookie, en
 import { genreIndex, discover } from "./discovery.mjs";
 import { ownerAction, isOwner } from "./admin-auth.mjs";
 import { art } from "./anime.mjs";
-import { searchMetadata } from "./metadata-search.mjs";
+import { searchMetadata, searchDetails } from "./metadata-search.mjs";
 const cookie = (name, value, age) =>
   "__Host-" +
   name +
@@ -785,6 +785,8 @@ async function route(req, env) {
         return json({ error: "Metadata providers unavailable" }, 503);
       }
     }
+    if (p === "/api/admin/search-details" && q.title)
+      return json(await searchDetails(env, q));
     if (p === "/api/admin/access") {
       if (!owner) return json({}, 403);
       if (post) {
@@ -798,6 +800,18 @@ async function route(req, env) {
       });
     }
     if (!post) return json({}, 404);
+    if (p === "/api/admin/auto-sync") {
+      if (!env.DRIVE_REFRESH) return json({});
+      const meter = metered(db);
+      let result = {}, error = "";
+      try {
+        result = await watchDrive(env, meter);
+        await drainQueue(env, meter, (Number(env.SYNC_BUDGET) || 45) - 12, 6000);
+      } catch (e) {
+        error = String(e.message).slice(0, 120);
+      }
+      return json({ ...result, error });
+    }
     if (p !== "/api/admin/sync-step") await log();
     if (p === "/api/admin/telegram/setup") {
       if(!owner) return json({},403);
@@ -964,7 +978,7 @@ async function route(req, env) {
   }
   return json({}, 404);
 }
-import { database, start, tick, uuid, norm, now, enqueue, removeShow, scanStatus, autoSync, drainQueue, metered } from "./sync.mjs";
+import { database, start, tick, uuid, norm, now, enqueue, removeShow, scanStatus, autoSync, drainQueue, metered, watchDrive } from "./sync.mjs";
 import { stream } from "./stream.mjs";
 // The statistics tables are created on first use, so upgrading needs no manual SQL step.
 const statsReady = new WeakSet();
@@ -1018,6 +1032,8 @@ export default {
     if (env.DRIVE_REFRESH) {
       if (new Date(evt.scheduledTime || now()).getUTCMinutes() % 3 === 0)
         await autoSync(env, db);
+      // With the panel closed, Drive changes are picked up once a minute.
+      else try { await watchDrive(env, db); } catch { console.warn("Drive watch delayed"); }
       // D1 allows 50 statements a run on Workers Free and 1000 on Paid.
       await drainQueue(env, db, Number(env.SYNC_BUDGET) || 45);
     }
