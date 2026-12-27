@@ -1,0 +1,35 @@
+/* Sign-in, sign-out and account pages. */
+.owner.welcome{display:grid;place-items:center;padding:24px 16px;background:radial-gradient(70% 50% at 50% 0,#ff344933,transparent 70%)}
+.owner.welcome>section{width:min(420px,100%);box-sizing:border-box;display:grid;gap:14px;text-align:center;padding:32px 26px;background:var(--glass,#100d11df);border:var(--edge,1px solid #ffffff19);border-radius:24px;box-shadow:0 24px 60px #0009}
+.owner.welcome>section>:first-child,.owner.welcome select{justify-self:center}
+.owner.welcome h1{margin:0;font-size:24px;line-height:1.6}
+.owner.welcome p{margin:0;opacity:.75;line-height:1.9}
+.owner.welcome :is(a.primary,a.mini-secondary,button.signout){display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:52px;box-sizing:border-box;border-radius:14px;font-weight:700;text-decoration:none}
+.owner.welcome a.primary:has(strong){background:#fff;color:#1f1f1f}
+.owner.welcome a.primary strong{color:#4285f4;font-size:19px}
+.owner.welcome select{min-height:40px;padding:4px 16px;border-radius:999px}
+
+.account-dashboard{max-width:760px;margin-inline:auto;gap:14px}
+.account-dashboard>.account-identity.profile-cover-card{min-height:210px;border-radius:24px}
+.profile-cover-card .profile-identity-row{background:#0b070dcc;backdrop-filter:blur(10px);border:var(--edge,1px solid #ffffff19);border-radius:18px}
+.account-who{display:grid;flex:1;min-width:0}
+.account-who small{opacity:.65;font-size:12px;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.account-dashboard>.account-settings,.account-dashboard>.account-options{border:var(--edge,1px solid #ffffff19);border-radius:20px;background:var(--glass,#100d11df)}
+.account-dashboard>.account-options{padding:6px}
+.account-dashboard .account-option{width:100%;min-height:54px;border-radius:14px}
+.account-dashboard .account-option:hover{background:#ffffff0d}
+.account-dashboard .signout{color:#ff8a96}
+.account-settings form.stack{display:grid;gap:12px}
+.account-settings input:not([type=checkbox],[type=file],[type=range]){width:100%;box-sizing:border-box;min-height:46px;border-radius:12px;font-size:16px;padding:8px 14px}
+.account-settings label:has(>input[type=checkbox]){display:flex;flex-direction:row-reverse;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:#ffffff08}
+.account-settings input[type=checkbox]{width:20px;height:20px;accent-color:#ff3449;flex:none}
+.account-settings form.stack button.primary{min-height:48px;border-radius:12px}
+
+.signout-dialog{width:min(360px,calc(100% - 32px));box-sizing:border-box;padding:24px;text-align:center;color:#fff;background:#151016;border:var(--edge,1px solid #ffffff19);border-radius:22px}
+.signout-dialog::backdrop{background:#000b;backdrop-filter:blur(4px)}
+.signout-dialog h2{margin:0 0 8px;font-size:18px}
+.signout-dialog p{margin:0 0 18px;opacity:.7;font-size:14px}
+.signout-dialog form{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.signout-dialog button{min-height:46px;border-radius:12px;border:var(--edge,1px solid #ffffff19);background:#ffffff0d;color:inherit;font:inherit;cursor:pointer}
+.signout-dialog button.danger{background:#c8102e;border-color:transparent}
+:is(.signout-dialog button,.owner.welcome a,.account-option):focus-visible{outline:2px solid #ff3449;outline-offset:2px}

@@ -11,6 +11,7 @@ import "./style.css";
 import "./telegram.css";
 import "./performance.css";
 import "./party.css";
+import "./account.css";
 import PartyPage, { usePartySync, type PartyLink } from "./party.tsx";
 import { installPageLoader, pageContentReady, setPageLoaderLanguage, assignPage, replacePage, reloadPage } from "./page-loader";
 import { requestJSON, RequestFailure, recoverable } from "./network.mjs";
@@ -3078,6 +3079,25 @@ function ProfileCoverEditor({hasCover,onSaved,onCancel}:{hasCover:boolean;onSave
     {hasCover&&<button type="button" disabled={busy||loading} onClick={()=>void save(true)}>{t("بازگشت به پیش‌فرض","Restore default","استعادة الافتراضي")}</button>}</div>
   </section>;
 }
+/** Sign out only after a confirmation, so a stray tap does not end the session. */
+function SignOut({ className, children }: { className: string; children: React.ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = t("از حساب خارج می‌شوی؟", "Sign out?", "تسجيل الخروج؟");
+  return (
+    <>
+      <button type="button" className={className} onClick={() => dialog.current?.showModal()}>{children}</button>
+      <dialog ref={dialog} className="signout-dialog" aria-label={title} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
+        <h2>{title}</h2>
+        <p>{t("برای استفادهٔ دوباره باید وارد حساب شوی.", "You will need to sign in again.", "ستحتاج إلى تسجيل الدخول مجددًا.")}</p>
+        <form method="post" action="/api/logout" onSubmit={(e) => { if (miniContext()) { e.preventDefault(); void miniLogout(); } }}>
+          <button className="danger">{t("خروج", "Sign out", "خروج")}</button>
+          <button type="button" onClick={() => dialog.current?.close()}>{t("انصراف", "Cancel", "إلغاء")}</button>
+        </form>
+      </dialog>
+    </>
+  );
+}
+
 function Account() {
   usePageReady(true);
   const [editing, setEditing] = state(false),[coverEditing,setCoverEditing]=state(false),
@@ -3121,7 +3141,7 @@ function Account() {
         >
           <ProfileAvatar value={me.profile.avatar} />
         </button>
-        <strong>{me.profile.name || me.telegram?.name || me.email.split("@")[0]}</strong>
+        <span className="account-who"><strong>{me.profile.name || me.telegram?.name || me.email.split("@")[0]}</strong>{!me.telegram && <small dir="ltr">{me.email}</small>}</span>
         <button
           type="button"
           className="account-edit"
@@ -3173,13 +3193,11 @@ function Account() {
             <option value="ar">العربية</option>
           </select>
         </label>
-        <form method="post" action="/api/logout" onSubmit={e=>{if(miniContext()){e.preventDefault();void miniLogout();}}}>
-          <button className="account-option">
+        <SignOut className="account-option signout">
             <AccountIcon name="logout" />
             <span>{t("خروج از حساب", "Sign out", "تسجيل الخروج")}</span>
             <AccountIcon name="chevron" />
-          </button>
-        </form>
+          </SignOut>
       </div>
     </section>
   );
@@ -3221,9 +3239,7 @@ function AccountSettings() {
           </p>
         ))}
       <div className="flex">
-        <form method="post" action="/api/logout" onSubmit={e=>{if(miniContext()){e.preventDefault();void miniLogout();}}}>
-          <button>{t("خروج", "Sign out", "تسجيل الخروج")}</button>
-        </form>
+        <SignOut className="signout">{t("خروج", "Sign out", "تسجيل الخروج")}</SignOut>
         {["logoutAll", "remove"].map((action) => (
           <button
             key={action}
@@ -4286,9 +4302,7 @@ function Welcome({ pending = false }) {
                 "تم استلام طلبك. سجّل الدخول بعد موافقة المسؤول.",
               )}
             </p>
-            <form method="post" action="/api/logout" onSubmit={e=>{if(miniContext()){e.preventDefault();void miniLogout();}}}>
-              <button>{t("خروج", "Sign out", "خروج")}</button>
-            </form>
+            <SignOut className="signout">{t("خروج", "Sign out", "خروج")}</SignOut>
           </>
         ) : (
           <>
