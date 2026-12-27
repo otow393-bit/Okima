@@ -67,10 +67,13 @@ export async function partyMedia(env, db, mediaId) {
   };
 }
 
+const clean = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, max);
+
 async function displayName(db, uid) {
   let name = "";
   try {
-    name = JSON.parse((await db.one("SELECT data FROM profile WHERE id=?", uid))?.data || "{}").name || "";
+    const data = JSON.parse((await db.one("SELECT data FROM profile WHERE id=?", uid))?.data || "{}");
+    name = data.name || data.googleName || "";
   } catch {}
   if (!name)
     name = (await optional(db.one("SELECT name FROM telegram_accounts WHERE member=?", uid), null))?.name || "";
@@ -132,7 +135,7 @@ export async function partyRoute(req, env, db, uid, sessionKey, p) {
     uid,
     room: id,
     pid: await memberId(id, uid),
-    name: await displayName(db, uid),
+    name: clean(url.searchParams.get("name"), 40) || (await displayName(db, uid)),
     key: sessionKey,
   });
 
@@ -170,7 +173,7 @@ export async function partyRoute(req, env, db, uid, sessionKey, p) {
     const pos = Number.isFinite(body.pos) && body.pos > 0 ? Math.min(body.pos, 86400) : 0;
     const made = await roomRequest(env, id, "create", who, {
       method: "POST",
-      body: JSON.stringify({ media, pos, expires }),
+      body: JSON.stringify({ media, pos, expires, title: clean(body.title, 60) }),
     });
     if (!made.ok) return json({ error: "Service unavailable" }, 502);
     await db.run("INSERT INTO watch_rooms VALUES(?,?,?,?)", id, uid, created, expires);
@@ -333,11 +336,12 @@ export class WatchRoom {
     await this.load();
 
     if (action === "create") {
-      const { media, pos, expires } = await req.json();
+      const { media, pos, expires, title } = await req.json();
       this.room = {
         id: who.room,
         host: who.uid,
         hostName: who.name,
+        title,
         expires,
         media,
         play: { playing: false, pos, at: Date.now(), rate: 1 },
@@ -369,6 +373,8 @@ export class WatchRoom {
     if (action === "info")
       return json({
         host: room.hostName,
+        title: room.title || "",
+        name: who.name,
         media: room.media,
         online: online.length,
         isHost,
@@ -411,7 +417,7 @@ export class WatchRoom {
       this.send(server, {
         t: "welcome",
         you: { pid: who.pid, host: isHost, name: who.name },
-        room: this.publicState(),
+        room: { ...this.publicState(), title: room.title || "" },
         chat: this.chat,
         now: Date.now(),
       });
@@ -453,7 +459,7 @@ export class WatchRoom {
       room.view = { ...(room.view || {}), sub: { type: "upload", value: String(version), name }, subOn: true };
       await this.save();
       this.broadcast({ t: "view", view: room.view, by: who.pid });
-      await this.addChat({ sys: "subtitle", name: who.name, pid: who.pid });
+      await this.addChat({ sys: "subtitle", name: online.find((x) => x.pid === who.pid)?.name || who.name, pid: who.pid });
       return json({ v: version });
     }
     return json({}, 404);
@@ -573,8 +579,9 @@ export class WatchRoom {
       if (m.control === "host" || m.control === "all") room.settings.control = m.control;
       if (typeof m.locked === "boolean") room.settings.locked = m.locked;
       if (typeof m.chat === "boolean") room.settings.chat = m.chat;
+      if (typeof m.title === "string") room.title = clean(m.title, 60);
       await this.save();
-      return this.broadcast({ t: "settings", settings: room.settings });
+      return this.broadcast({ t: "settings", settings: room.settings, title: room.title || "" });
     }
     if (m.t === "kick") {
       const targets = this.sockets().filter((x) => x.deserializeAttachment().pid === m.pid);

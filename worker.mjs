@@ -200,7 +200,7 @@ async function route(req, env) {
       client_id: env.GOOGLE_ID,
       redirect_uri: callback,
       response_type: "code",
-      scope: "openid email",
+      scope: "openid email profile",
       state,
       prompt: "select_account",
     });
@@ -250,6 +250,9 @@ async function route(req, env) {
       await digest(value),
       (req.headers.get("User-Agent") || "").slice(0, 220),
     );
+    // Kept apart from the profile name: only a suggestion for watch-party rooms.
+    const googleName = String(user.name || "").trim().slice(0, 40);
+    if (googleName) await db.run("INSERT INTO profile(id,data) VALUES(?,json_object('googleName',?)) ON CONFLICT(id) DO UPDATE SET data=json_set(profile.data,'$.googleName',?)", user.sub, googleName, googleName);
     return redirect(
       next,
       cookie("next","",0),

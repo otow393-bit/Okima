@@ -277,11 +277,12 @@ function CreateScreen({ kit }: { kit: Kit }) {
   const { t, api, go } = kit;
   const query = new URLSearchParams(location.search);
   const [mine, setMine] = state<Row | null | undefined>(undefined),
-    [link, setLink] = state("");
+    [link, setLink] = state(""),
+    [title, setTitle] = state("");
   effect(() => { api("party/mine").then((r) => setMine(r.room)).catch(() => setMine(null)); }, []);
   kit.usePageReady(mine !== undefined);
   const create = async (media: string) => {
-    const { id } = await api("party/create", { media });
+    const { id } = await api("party/create", { media, title });
     try { sessionStorage.setItem("okima:party-invite", id); } catch {}
     go("/party/" + id);
   };
@@ -298,7 +299,7 @@ function CreateScreen({ kit }: { kit: Kit }) {
           {mine.media.cover && <img src={mine.media.cover} alt="" />}
           <div>
             <small>{t("اتاق باز تو", "Your open room", "غرفتك المفتوحة")}</small>
-            <strong dir="auto">{mine.media.title}</strong>
+            <strong dir="auto">{mine.title || mine.media.title}</strong>
             <span>{episodeName(kit, mine.media)} · {mine.online} {t("نفر آنلاین", "online", "متصل")}</span>
           </div>
           <a className="primary" href={"/party/" + mine.id}>{t("بازگشت به اتاق", "Return", "العودة")}</a>
@@ -307,6 +308,9 @@ function CreateScreen({ kit }: { kit: Kit }) {
       <div className="party-card">
         <h2>{t("ساخت اتاق جدید", "New room", "غرفة جديدة")}</h2>
         {mine && <p className="party-muted">{t("با ساخت اتاق جدید، لینک اتاق قبلی منقضی می‌شود.", "A new room expires your previous link.", "إنشاء غرفة جديدة يلغي الرابط السابق.")}</p>}
+        <label className="party-field">{t("اسم اتاق", "Room name", "اسم الغرفة")}
+          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={60} dir="auto" placeholder={t("مثلاً شب انیمه", "e.g. Anime night", "مثلاً سهرة أنمي")} />
+        </label>
         <Picker kit={kit} initialShow={query.get("show") || ""} current={query.get("media") || ""}
           action={t("ساخت اتاق", "Create room", "إنشاء الغرفة")} onPick={create} />
       </div>
@@ -378,7 +382,7 @@ function Avatar({ room, pid, name }: { room: string; pid: string; name: string }
   );
 }
 
-function useRoom(id: string, joined: boolean, onEnd: (reason: string) => void) {
+function useRoom(id: string, joined: boolean, onEnd: (reason: string) => void, name: string) {
   const [room, setRoom] = state<Row | null>(null),
     [you, setYou] = state<Row | null>(null),
     [chat, setChat] = state<Row[]>([]),
@@ -400,7 +404,7 @@ function useRoom(id: string, joined: boolean, onEnd: (reason: string) => void) {
     let live = true, attempts = 0, retry = 0, ping = 0, lastPong = 0;
     const open = () => {
       if (!live) return;
-      const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/party/socket?id=" + id);
+      const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/party/socket?id=" + id + "&name=" + encodeURIComponent(name));
       socket.current = ws;
       ws.onmessage = (e) => {
         let m: Row;
@@ -425,7 +429,7 @@ function useRoom(id: string, joined: boolean, onEnd: (reason: string) => void) {
         } else if (m.t === "view") {
           // My own change is already applied; an echo could undo a newer one.
           if (m.by !== pid.current) setRoom((r) => r && { ...r, view: m.view });
-        } else if (m.t === "settings") setRoom((r) => r && { ...r, settings: m.settings });
+        } else if (m.t === "settings") setRoom((r) => r && { ...r, settings: m.settings, title: m.title });
         else if (m.t === "chat") setChat((c) => [...c.slice(-99), m.m]);
         else if (m.t === "deleted") setChat((c) => c.filter((x) => x.id !== m.id));
         else if (m.t === "members") { setMembers(m.list); if (m.banned) setBanned(m.banned); }
@@ -496,9 +500,9 @@ function useRoom(id: string, joined: boolean, onEnd: (reason: string) => void) {
   return { room, you, chat, members, banned, connected, event, send, publish, uploadSub, now };
 }
 
-function Room({ kit, id, onEnd }: { kit: Kit; id: string; onEnd: (reason: string) => void }) {
+function Room({ kit, id, onEnd, name }: { kit: Kit; id: string; onEnd: (reason: string) => void; name: string }) {
   const { t, api, Watch } = kit;
-  const r = useRoom(id, true, onEnd);
+  const r = useRoom(id, true, onEnd, name);
   const { room, you, chat, members, banned, connected, event, send } = r;
   const [show, setShow] = state<Row | null>(null),
     [tab, setTab] = state<"chat" | "people" | "room">("chat"),
@@ -628,8 +632,8 @@ function Room({ kit, id, onEnd }: { kit: Kit; id: string; onEnd: (reason: string
           {media.cover && <img src={media.cover} alt="" />}
           <i className={connected ? "on" : ""} />
           <div>
-            <h1 dir="auto">{media.title}</h1>
-            <small>{episodeName(kit, media)} · {isHost ? t("تو میزبانی", "You are the host", "أنت المضيف") : controls ? t("همه کنترل دارند", "Everyone controls", "الجميع يتحكم") : t("میزبان کنترل می‌کند", "Host controls", "المضيف يتحكم")}</small>
+            <h1 dir="auto">{room.title || media.title}</h1>
+            <small>{room.title ? media.title + " · " : ""}{episodeName(kit, media)} · {members.length} {t("آنلاین", "online", "متصل")} · {isHost ? t("تو میزبانی", "You are the host", "أنت المضيف") : controls ? t("همه کنترل دارند", "Everyone controls", "الجميع يتحكم") : t("میزبان کنترل می‌کند", "Host controls", "المضيف يتحكم")}</small>
           </div>
         </div>
         <div className="party-actions">
@@ -726,6 +730,13 @@ function Room({ kit, id, onEnd }: { kit: Kit; id: string; onEnd: (reason: string
           )}
           {tab === "room" && isHost && (
             <div className="party-manage">
+              <form className="party-rename" key={room.title} onSubmit={(e) => {
+                e.preventDefault();
+                send({ t: "settings", title: (e.currentTarget.elements.namedItem("title") as HTMLInputElement).value });
+              }}>
+                <input name="title" defaultValue={room.title || ""} maxLength={60} dir="auto" aria-label={t("اسم اتاق", "Room name", "اسم الغرفة")} placeholder={t("اسم اتاق", "Room name", "اسم الغرفة")} />
+                <button>{t("ذخیره", "Save", "حفظ")}</button>
+              </form>
               <label className="party-check">
                 <input type="checkbox" checked={room.settings.control === "all"} onChange={(e) => send({ t: "settings", control: e.target.checked ? "all" : "host" })} />
                 {t("همه بتوانند پخش و مکث کنند", "Everyone can control playback", "يمكن للجميع التحكم")}
@@ -781,7 +792,9 @@ function Invitation({ kit, id }: { kit: Kit; id: string }) {
   const { t } = kit;
   const [info, setInfo] = state<Row | null>(null),
     [joined, join] = state(false),
-    [ended, end] = state("");
+    [ended, end] = state(""),
+    [typed, setTyped] = state<string | null>(() => { try { return localStorage.getItem("okima:party-name"); } catch { return null; } });
+  const name: string = typed ?? info?.name ?? "";
   effect(() => {
     let live = true;
     fetch("/api/party/info?id=" + encodeURIComponent(id), { cache: "no-store" })
@@ -804,18 +817,29 @@ function Invitation({ kit, id }: { kit: Kit; id: string }) {
     return <Notice kit={kit} title={title} text={text} />;
   }
   if (!info || info.failure) return <kit.Loading v={info} />;
-  if (joined) return <Room kit={kit} id={id} onEnd={end} />;
+  if (joined) return <Room kit={kit} id={id} onEnd={end} name={name.trim()} />;
   return (
     <section className="party-invite" dir={kit.lang === "en" ? "ltr" : "rtl"}>
       <div className="party-card">
         {info.media.cover && <img src={info.media.cover} alt="" />}
         <small>{info.isHost ? t("اتاق تو آماده است", "Your room is ready", "غرفتك جاهزة")
           : (info.host || t("یک دوست", "A friend", "صديق")) + " " + t("تو را به تماشای گروهی دعوت کرده", "invited you to watch together", "يدعوك للمشاهدة معًا")}</small>
-        <h1 dir="auto">{info.media.title}</h1>
-        <p>{episodeName(kit, info.media)} · {info.online} {t("نفر آنلاین", "online", "متصل")}</p>
-        <button className="primary" onClick={() => join(true)}>
+        <h1 dir="auto">{info.title || info.media.title}</h1>
+        <p>{info.title ? info.media.title + " · " : ""}{episodeName(kit, info.media)} · {info.online} {t("نفر آنلاین", "online", "متصل")}</p>
+        <form onSubmit={(e) => {
+          e.preventDefault();
+          if (!name.trim()) return;
+          try { localStorage.setItem("okima:party-name", name.trim()); } catch {}
+          join(true);
+        }}>
+          <label className="party-field">{t("اسم تو در اتاق", "Your name in the room", "اسمك في الغرفة")}
+            <input value={name} onChange={(e) => setTyped(e.target.value)} maxLength={40} required dir="auto" autoComplete="nickname" />
+          </label>
+          {info.name && info.name !== name && <button type="button" onClick={() => setTyped(info.name)}>{t("استفاده از اسم حساب: ", "Use account name: ", "استخدم اسم الحساب: ")}{info.name}</button>}
+          <button className="primary" disabled={!name.trim()}>
           <kit.Icon name="play" /> {info.isHost ? t("ورود به اتاق", "Enter room", "دخول الغرفة") : t("قبول دعوت و ورود", "Accept and join", "قبول الدعوة")}
         </button>
+        </form>
         <a href={info.isHost ? "/party" : "/"}>{info.isHost ? t("بازگشت", "Back", "رجوع") : t("رد کردن", "Decline", "رفض")}</a>
       </div>
     </section>

@@ -142,3 +142,18 @@
   .party-bar .party-actions{width:100%}
 }
 @media(prefers-reduced-motion:reduce){.party-room .party-reactions button{transition:none}}
+
+/* Lobby columns, join card, labelled fields and tidier side lists. */
+.party-home{max-width:1080px}
+.party-home .party-card,.party-invite .party-card{padding:22px;border-radius:20px}
+.party-field{display:grid;gap:6px;width:100%;font-size:13px;text-align:start;margin-bottom:12px}
+.party-home input:where(:not([type=checkbox])),.party-invite input,.party-manage input:where(:not([type=checkbox])){width:100%;box-sizing:border-box;min-height:46px;border-radius:12px;border:var(--edge,1px solid #ffffff19);background:#0008;color:inherit;font:inherit;font-size:16px;padding:8px 14px}
+.party-invite .party-card{width:100%;box-sizing:border-box}
+.party-invite form{display:grid;gap:10px;width:100%}
+.party-rename{display:flex;gap:8px}
+.party-people>div{padding:10px;border:0;border-radius:12px;background:#ffffff08;margin-bottom:6px}
+.party-check{flex-direction:row-reverse;justify-content:space-between;padding:12px;border-radius:12px;background:#ffffff08}
+@media(min-width:861px){
+  .party-home{grid-template-columns:minmax(0,1fr) 320px;align-items:start}
+  .party-intro,.party-mine{grid-column:1/-1}
+}
