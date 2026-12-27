@@ -33,3 +33,31 @@
 .signout-dialog button{min-height:46px;border-radius:12px;border:var(--edge,1px solid #ffffff19);background:#ffffff0d;color:inherit;font:inherit;cursor:pointer}
 .signout-dialog button.danger{background:#c8102e;border-color:transparent}
 :is(.signout-dialog button,.owner.welcome a,.account-option):focus-visible{outline:2px solid #ff3449;outline-offset:2px}
+
+/* Compact stats and detailed watch lists. */
+.account-dashboard>.account-identity.profile-cover-card{min-height:180px}
+.us .us-hero{padding:18px;border-radius:20px}
+.us .us-hero h2{margin:0;font-size:14px;opacity:.75}
+.us .us-time{margin:4px 0 12px}
+.us .us-time b{font-size:32px}
+.us .us-hero dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0}
+.us .us-hero dl>div{display:flex;flex-direction:column-reverse;justify-content:flex-end;gap:2px;padding:10px 4px;text-align:center;border:0;border-radius:12px;background:#ffffff0d}
+.us .us-hero dt{font-size:11px;line-height:1.5;opacity:.65}
+.us .us-hero dd{margin:0;font-size:22px;font-weight:700}
+.us h3{margin:22px 0 10px;font-size:17px}
+.us .ac-list{display:grid;grid-auto-flow:row;grid-auto-columns:auto;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:10px;overflow:visible}
+.us .ac-row{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:start;padding:10px;text-align:start;text-decoration:none;color:inherit;border:var(--edge,1px solid #ffffff19);border-radius:16px;background:var(--glass,#100d11df)}
+.us .ac-row>:first-child{width:96px;height:auto;aspect-ratio:2/3;object-fit:cover;border-radius:10px}
+.ac-body{display:grid;gap:6px;min-width:0}
+.ac-body>strong{margin:0;font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+.ac-body>b{font-size:13px;color:#ff6b7a}
+.ac-facts{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:12px;opacity:.75}
+.ac-genres{display:flex;flex-wrap:wrap;gap:4px}
+.ac-genres i{font-style:normal;font-size:11px;padding:1px 8px;border-radius:99px;background:#ffffff14}
+.ac-desc{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;line-height:1.8;opacity:.6}
+.ac-body progress{width:100%;height:4px}
+.ac-body>small{font-size:11px;opacity:.65}
+.us .us-tabs{display:flex;gap:4px;margin:20px 0 12px;padding:5px;border:0;border-radius:14px;background:#ffffff0d}
+.us .us-tabs button{flex:1;min-height:42px;padding:4px;border:0;border-radius:10px;box-shadow:none;background:none}
+.us .us-tabs button[aria-pressed=true]{background:#ff344933;color:#fff}
+.us .us-tabs button::after{display:none}

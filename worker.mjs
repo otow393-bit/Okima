@@ -669,9 +669,9 @@ async function route(req, env) {
     // One row per episode: several versions of an episode count once.
     const w=`WITH w AS (SELECT m.show,m.season,m.ep,max(max(h.pos,coalesce(v.best,0))) best,max(coalesce(v.done,0) OR h.pos>=h.duration*0.96) done,max(h.stamp) stamp FROM history h JOIN media m ON m.id=h.media LEFT JOIN seen v ON v.uid=h.uid AND v.media=h.media WHERE h.uid=? AND ${playable(env)} GROUP BY m.show,m.season,m.ep) `;
     const totals=await db.one(w+"SELECT coalesce(sum(best),0) seconds,coalesce(sum(done),0) episodes FROM w",uid);
-    const shows=await db.all(w+`SELECT s.id,coalesce(json_extract(s.meta,'$.title'),s.name) title,json_extract(s.meta,'$.cover') cover,(SELECT count(*) FROM (SELECT DISTINCT season,ep FROM media m WHERE m.show=s.id AND ${playable(env)})) total,sum(w.done AND EXISTS(SELECT 1 FROM media a WHERE a.show=w.show AND a.season IS w.season AND a.ep IS w.ep AND  ${playable(env,'a')})) done,max(w.stamp) stamp FROM w JOIN shows s ON s.id=w.show WHERE s.hidden=0 GROUP BY s.id ORDER BY stamp DESC`,uid);
+    const shows=await db.all(w+`SELECT s.id,coalesce(json_extract(s.meta,'$.title'),s.name) title,json_extract(s.meta,'$.cover') cover,s.meta meta,(SELECT count(*) FROM (SELECT DISTINCT season,ep FROM media m WHERE m.show=s.id AND ${playable(env)})) total,sum(w.done AND EXISTS(SELECT 1 FROM media a WHERE a.show=w.show AND a.season IS w.season AND a.ep IS w.ep AND  ${playable(env,'a')})) done,max(w.stamp) stamp FROM w JOIN shows s ON s.id=w.show WHERE s.hidden=0 GROUP BY s.id ORDER BY stamp DESC`,uid);
     const d=await db.one("SELECT coalesce(sum(d.n),0) n FROM downloads d JOIN media m ON m.id=d.media WHERE d.uid=?",uid);
-    return json({...totals,downloads:d.n,shows:shows.filter(x=>x.total>0)});
+    return json({...totals,downloads:d.n,shows:shows.filter(x=>x.total>0).map(withAbout)});
   }
   if (p === "/api/history" && !post) {
     await ensureStats(db);
@@ -679,9 +679,9 @@ async function route(req, env) {
     const filter=q.view==="progress"?" AND h.duration>0 AND h.pos>0 AND h.pos/h.duration<0.96":
       q.view==="completed"?" AND h.duration>0 AND h.pos/h.duration>=0.96":"";
     const show=q.show ? " AND m.show=?" : "";
-    return json(await db.all(
-      `SELECT h.*,coalesce(v.done,0) watched,m.show,m.name,m.ep,m.season,m.version,coalesce(json_extract(s.meta,'$.title'),s.name) title,json_extract(s.meta,'$.cover') cover,json_extract(s.meta,'$.banner') banner FROM history h JOIN media m ON m.id=h.media JOIN shows s ON s.id=m.show LEFT JOIN seen v ON v.uid=h.uid AND v.media=h.media WHERE h.uid=? AND ${playable(env)} AND s.hidden=0`+filter+show+" ORDER BY h.stamp DESC,h.media DESC LIMIT ? OFFSET ?",
-      uid,...(q.show?[String(q.show)]:[]),limit,offset));
+    return json((await db.all(
+      `SELECT h.*,coalesce(v.done,0) watched,m.show,m.name,m.ep,m.season,m.version,coalesce(json_extract(s.meta,'$.title'),s.name) title,json_extract(s.meta,'$.cover') cover,json_extract(s.meta,'$.banner') banner,s.meta meta FROM history h JOIN media m ON m.id=h.media JOIN shows s ON s.id=m.show LEFT JOIN seen v ON v.uid=h.uid AND v.media=h.media WHERE h.uid=? AND ${playable(env)} AND s.hidden=0`+filter+show+" ORDER BY h.stamp DESC,h.media DESC LIMIT ? OFFSET ?",
+      uid,...(q.show?[String(q.show)]:[]),limit,offset)).map(withAbout));
   }
   if (p === "/api/alerts")
     return json(
@@ -1014,6 +1014,14 @@ async function ensureStats(db) {
   }
   statsReady.add(db.binding);
 }
+/** The few title details the account page shows, without the whole metadata blob. */
+function withAbout({ meta, ...row }) {
+  let m = {};
+  try { m = JSON.parse(meta || "{}"); } catch {}
+  const { year, score, studio, genres, status, count, movie } = m;
+  return { ...row, about: { year, score, studio, genres, status, count, movie, desc: String(m.desc || "").slice(0, 240) } };
+}
+
 export default {
   async fetch(req, env) {
     try {

@@ -250,6 +250,17 @@ function AlertHistory(){
     )}</div> : <p>{t("هنوز موردی ثبت نشده است.","Nothing here yet","لا توجد نتائج")}</p>}
   </>;
 }
+function About({a,full=false}:{a?:Row;full?:boolean}){
+  if(!a)return null;
+  const status=a.status==="RELEASING"?t("در حال پخش","Airing","يُعرض الآن"):a.status==="FINISHED"?t("پایان‌یافته","Finished","منتهٍ"):"";
+  const facts=[a.year,a.movie?t("فیلم","Movie","فيلم"):a.count?a.count+" "+epLabel:"",a.score?"★ "+a.score/10:"",status,a.studio].filter(Boolean);
+  const genres:string[]=Array.isArray(a.genres)?a.genres.slice(0,3):[];
+  return <>
+    {facts.length>0&&<span className="ac-facts">{facts.map((f,i)=><bdi key={i}>{f}</bdi>)}</span>}
+    {genres.length>0&&<span className="ac-genres">{genres.map(g=><i key={g}>{g}</i>)}</span>}
+    {full&&a.desc&&<span className="ac-desc" dir="auto">{a.desc}</span>}
+  </>;
+}
 function ViewingHistory(){
   const [index,setIndex]=state(0);
   const pageSize=12;
@@ -271,6 +282,7 @@ function ViewingHistory(){
       return <a className="vh-item" key={x.media} href={"/watch/"+encodeURIComponent(x.show)+"/"+encodeURIComponent(x.media)}>
         <div className="vh-art"><Art hero src={x.banner||x.cover}/><span className={done?"vh-completed":""}><PlayerIcon name={done?"check":"play"}/></span></div>
         <div className="vh-info"><strong dir="auto">{x.title||x.name}</strong><small>{seasonLabel} {x.season} · {epLabel} {x.ep}{x.version?" · "+x.version:""}</small>
+            <About a={x.about}/>
         <div className="vh-progress"><progress max={100} value={pct}/><small>{pct}%</small></div>
         <div className="vh-meta"><span className={done?"vh-done":""}>{!done&&!!x.watched?t("بازتماشا · ","Rewatch · ","إعادة المشاهدة · "):""}{done?t("دوباره تماشا","Watch again","شاهد مجددًا"):t("ادامه از","Resume at","استئناف من")+" "+secondsLabel(x.pos)}</span>
         {Number.isFinite(Number(x.stamp))&&Number(x.stamp)>0&&<time dateTime={new Date(Number(x.stamp)).toISOString()}>{new Date(Number(x.stamp)).toLocaleDateString(lang==="fa"?"fa-IR":lang==="ar"?"ar":"en-US",{month:"short",day:"numeric",year:"numeric"})}</time>}</div></div>
@@ -306,20 +318,32 @@ function UserStats(){
     </section>
     {Array.isArray(recent)&&recent.length>0&&<section>
       <h3>{t("آخرین قسمت‌هایی که دیدی","Last watched episodes","آخر الحلقات")}</h3>
-      <div className="us-film">{recent.map((x:Row)=><a key={x.media} href={"/watch/"+encodeURIComponent(x.show)+"/"+encodeURIComponent(x.media)}>
-        <Art hero src={x.banner||x.cover}/><strong dir="auto">{x.title||x.name}</strong>
-        <small>{seasonLabel} {x.season} · {epLabel} {x.ep}</small>
-        <progress max={x.duration||1} value={x.pos}/></a>)}</div>
+      <div className="us-film ac-list">{recent.slice(0,4).map((x:Row)=>{
+        const left=x.duration>0?Math.max(0,Math.round((x.duration-x.pos)/60)):0;
+        return <a className="ac-row" key={x.media} href={"/watch/"+encodeURIComponent(x.show)+"/"+encodeURIComponent(x.media)}>
+          <Art src={x.cover||x.banner}/>
+          <span className="ac-body">
+            <strong dir="auto">{x.title||x.name}</strong>
+            <b>{seasonLabel} {num(x.season)} · {epLabel} {num(x.ep)}</b>
+            <About a={x.about}/>
+            <progress max={x.duration||1} value={x.pos}/>
+            <small>{x.duration>0&&x.pos/x.duration>=0.96?t("دیده شد","Watched","تمت المشاهدة"):left?num(left)+" "+t("دقیقه مانده","minutes left","دقيقة متبقية"):""}{Number(x.stamp)>0?" · "+new Date(Number(x.stamp)).toLocaleDateString(lang==="fa"?"fa-IR":lang):""}</small>
+          </span>
+        </a>;})}</div>
     </section>}
     <div className="us-tabs" role="group">{[
       ["watching",t("در حال دیدن","Watching","قيد المشاهدة")],
       ["done",t("تمام‌شده","Finished","مكتمل")],
       ["history",t("تاریخچهٔ تماشا","Watch history","سجل المشاهدة")],
     ].map(([v,label])=><button key={v} type="button" aria-pressed={tab===v} onClick={()=>setTab(v)}>{label}</button>)}</div>
-    {tab==="history"?<ViewingHistory/>:shows.length?<div className="us-grid">{shows.map((x:Row)=><a key={x.id} href={"/anime/"+x.id}>
-      <Art src={x.cover}/><strong dir="auto">{x.title}</strong>
-      <progress max={x.total} value={x.done}/>
-      <small>{num(x.done)} / {num(x.total)} {epLabel}</small></a>)}</div>
+    {tab==="history"?<ViewingHistory/>:shows.length?<div className="us-grid ac-list">{shows.map((x:Row)=><a className="ac-row" key={x.id} href={"/anime/"+x.id}>
+        <Art src={x.cover}/>
+        <span className="ac-body">
+          <strong dir="auto">{x.title}</strong>
+          <About a={x.about} full/>
+          <progress max={x.total} value={x.done}/>
+          <small>{num(x.done)} / {num(x.total)} {epLabel}</small>
+        </span></a>)}</div>
     :<p className="us-empty">{tab==="done"?t("هنوز انیمه‌ای را کامل ندیده‌ای.","No finished anime yet.","لا يوجد أنمي مكتمل بعد."):t("انیمه‌ای را شروع کن تا اینجا دیده شود.","Start an anime and it will appear here.","ابدأ أنمي ليظهر هنا.")} <a href="/browse">{t("مرور انیمه‌ها","Browse anime","تصفح الأنمي")}</a></p>}
   </div>;
 }
