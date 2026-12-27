@@ -1,7 +1,7 @@
 import {playable,canonicalStatus,statuses} from "./library-rules.mjs";
 import { feedbackConfigured, deliverFeedback } from "./feedback.mjs";
 import { manageDrive } from "./drive-manager.mjs";
-import { drive } from "./sync.mjs";
+import { drive, driveAsset } from "./sync.mjs";
 import { telegramLogin, telegramConfig, telegramWebhook, clearTelegramCookie, ensureTelegram, getTelegramAccount, publicAccount, createPairCode, claimPairCode, telegramAdminStatus, setupTelegram, toggleTelegramNotifications, notifyTelegram, telegramMaintenance, deleteTelegramAccount } from "./telegram.mjs";
 import { genreIndex, discover } from "./discovery.mjs";
 import { ownerAction, isOwner } from "./admin-auth.mjs";
@@ -300,7 +300,7 @@ async function route(req, env) {
   if (p === "/api/admin/session")
     return json({ admin, role, email: owner ? null : user?.email });
   if (management && !admin) return json({error:"admin_session"}, 403);
-  if (p === "/api/admin/drive-manager") return owner ? manageDrive(env,req,drive) : json({},403);
+  if (p === "/api/admin/drive-manager") return owner ? manageDrive(env,req,drive,driveAsset) : json({},403);
   if (p === "/api/telegram/pair" && post)
     return claimPairCode(req,env,db,user,sid);
   const telegramMe = p === "/api/me" && env.TELEGRAM_BOT_TOKEN && uid

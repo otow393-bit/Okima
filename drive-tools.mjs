@@ -117,3 +117,28 @@ export function parseFolderLink(text) {
     null
   );
 }
+
+// How the built-in viewer can show a file ("" = no preview).
+export function previewKind(f) {
+  if (f.mimeType?.startsWith("application/vnd.google-apps.")) return "";
+  const kind = kindOf(f);
+  if (kind === "video" || kind === "audio" || kind === "subtitle") return kind;
+  if (/^image\/(png|jpeg|gif|webp|avif|bmp)$/.test(f.mimeType || "")) return "image";
+  return /\.(txt|nfo)$/i.test(f.name) ? "subtitle" : "";
+}
+
+// Many Persian subtitles are still saved as Windows-1256.
+export function decodeText(bytes) {
+  const utf8 = new TextDecoder("utf-8").decode(bytes);
+  // A cut-off last character must not switch the whole file to another charset.
+  if ((utf8.match(/\uFFFD/g) || []).length < 3) return utf8;
+  return new TextDecoder("windows-1256").decode(bytes);
+}
+
+export function formatDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  const s = Math.ceil(seconds);
+  if (s < 60) return `${s.toLocaleString("fa-IR")} ثانیه`;
+  if (s < 3600) return `${Math.ceil(s / 60).toLocaleString("fa-IR")} دقیقه`;
+  return `${(s / 3600).toLocaleString("fa-IR", { maximumFractionDigits: 1 })} ساعت`;
+}

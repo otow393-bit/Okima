@@ -363,7 +363,15 @@ export function parse(name, dir = "") {
   };
 }
 let cached;
-export async function drive(env, path, headers = {}, retry = true, method = "GET", body) {
+// Thumbnails live on googleusercontent.com and may need the same access token.
+export async function driveAsset(env, url) {
+  const target = new URL(url);
+  if (target.protocol !== "https:" || !target.hostname.endsWith(".googleusercontent.com"))
+    throw Error("asset host");
+  await accessToken(env);
+  return fetch(target, { headers: { Authorization: "Bearer " + cached.token } });
+}
+async function accessToken(env) {
   if (!cached || cached.end < now() || cached.key !== env.DRIVE_REFRESH) {
     const r = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
@@ -382,6 +390,9 @@ export async function drive(env, path, headers = {}, retry = true, method = "GET
       token: t.access_token,
     };
   }
+}
+export async function drive(env, path, headers = {}, retry = true, method = "GET", body) {
+  await accessToken(env);
   const res = await fetch("https://www.googleapis.com/drive/v3/files" + path, {
     method,
     ...(body === undefined ? {} : {body: JSON.stringify(body)}),

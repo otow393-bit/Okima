@@ -4,7 +4,12 @@ const FOLDER = "application/vnd.google-apps.folder";
 export const CHUNK = 8 * 1024 * 1024;
 const FIELDS =
   "id,name,mimeType,size,parents,trashed,modifiedTime,md5Checksum,webViewLink," +
-  "capabilities(canAddChildren,canRename,canMoveItemWithinDrive,canTrash,canCopy)";
+  "starred,shared,hasThumbnail,shortcutDetails(targetId,targetMimeType)," +
+  "capabilities(canAddChildren,canRename,canMoveItemWithinDrive,canTrash,canCopy,canDownload)";
+// Only these types may be displayed on the site's own origin. Anything else
+// (HTML, SVG, ...) could run script with the owner's session, so it downloads.
+const INLINE = /^(video|audio)\/[\w.+-]+$|^image\/(png|jpeg|gif|webp|avif|bmp)$/;
+const TEXT_FILE = /\.(srt|ass|ssa|vtt|sub|txt|nfo)$/i;
 const valid = (id) =>
   typeof id === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(id);
 const validName = (name) =>
@@ -47,7 +52,7 @@ async function driveError(r) {
   return new Fail(text || `Drive ${r.status}`);
 }
 
-export async function manageDrive(env, req, drive) {
+export async function manageDrive(env, req, drive, asset) {
   const json = (v, s = 200) =>
     Response.json(v, { status: s, headers: { "Cache-Control": "no-store" } });
 
@@ -135,6 +140,71 @@ export async function manageDrive(env, req, drive) {
     return { roots, quota: about.storageQuota, user: about.user };
   }
 
+  // Thumbnails are relayed because the site's CSP only allows its own images.
+  async function thumbnail(q) {
+    const id = q.get("id");
+    if (!valid(id)) throw new Fail("شناسهٔ فایل نامعتبر است.");
+    const f = await call(
+      "/" + id + "?" + new URLSearchParams({ fields: "thumbnailLink", supportsAllDrives: "true" }),
+    );
+    let link;
+    try {
+      link = new URL(f.thumbnailLink);
+    } catch {
+      throw new Fail("تصویر بندانگشتی ندارد.", 404, "missing");
+    }
+    if (!asset || link.protocol !== "https:" || !link.hostname.endsWith(".googleusercontent.com"))
+      throw new Fail("تصویر بندانگشتی ندارد.", 404, "missing");
+    const size = q.get("size") === "large" ? "=s1280" : "=s240";
+    const r = await asset(env, link.href.replace(/=s\d+[\w-]*$/, size));
+    const type = r.headers.get("Content-Type") || "";
+    if (!r.ok || !INLINE.test(type)) throw new Fail("تصویر بندانگشتی ندارد.", 404, "missing");
+    return new Response(r.body, {
+      headers: {
+        "Content-Type": type,
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
+  // Streams a file for preview or download. Range requests keep video seekable.
+  async function content(q) {
+    const id = q.get("id");
+    if (!valid(id)) throw new Fail("شناسهٔ فایل نامعتبر است.");
+    const f = await meta(id);
+    if (f.mimeType?.startsWith("application/vnd.google-apps."))
+      throw new Fail("اسناد گوگل را از خود گوگل باز کنید.");
+    if (f.capabilities?.canDownload === false) throw new Fail("دانلود این فایل مجاز نیست.", 403);
+    const range = req.headers.get("Range");
+    const r = await drive(
+      env,
+      "/" + id + "?alt=media&supportsAllDrives=true",
+      range && /^bytes=\d*-\d*$/.test(range) ? { Range: range } : {},
+    );
+    if (!r.ok && r.status !== 416) throw await driveError(r);
+    const text = TEXT_FILE.test(f.name);
+    const download = q.get("download") === "1" || !(text || INLINE.test(f.mimeType));
+    const headers = new Headers({
+      "Content-Type": text
+        ? "text/plain; charset=utf-8"
+        : INLINE.test(f.mimeType)
+          ? f.mimeType
+          : "application/octet-stream",
+      "Content-Disposition":
+        (download ? "attachment" : "inline") +
+        "; filename*=UTF-8''" +
+        encodeURIComponent(f.name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16)),
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Accept-Ranges": "bytes",
+    });
+    if (!download) headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+    for (const name of ["Content-Length", "Content-Range"])
+      if (r.headers.get(name)) headers.set(name, r.headers.get(name));
+    return new Response(r.body, { status: r.status, headers });
+  }
+
   async function list(q) {
     const view = q.get("view") || "folder";
     if (view === "info") return info();
@@ -165,6 +235,15 @@ export async function manageDrive(env, req, drive) {
     } else if (view === "recent") {
       args.set("q", `mimeType != '${FOLDER}' and trashed = false`);
       args.set("orderBy", "modifiedTime desc");
+    } else if (view === "starred") {
+      args.set("q", "starred = true and trashed = false");
+      args.set("orderBy", "folder,name_natural");
+    } else if (view === "shared") {
+      args.set("q", "sharedWithMe = true and trashed = false");
+    } else if (view === "large") {
+      // Only files that count against this account's storage.
+      args.set("q", `'me' in owners and mimeType != '${FOLDER}' and trashed = false`);
+      args.set("orderBy", "quotaBytesUsed desc");
     } else if (view === "trash") {
       args.set("q", "trashed = true");
       args.set("orderBy", "modifiedTime desc");
@@ -265,11 +344,14 @@ export async function manageDrive(env, req, drive) {
 
     if (!valid(b.id)) throw new Fail("شناسهٔ فایل نامعتبر است.");
     const f = await meta(b.id);
-    if (!f.parents?.length && b.action !== "restore" && b.action !== "copy")
+    // "My Drive" itself has no parent; shared items may not either, but those
+    // can still be renamed or starred.
+    if (!f.parents?.length && (b.action === "trash" || b.action === "move") && !f.shared)
       throw new Fail("این مورد قابل تغییر نیست.");
     const isRoot = libraryRoots(env).includes(f.id);
     const patch = (body) => call(one(f.id), "PATCH", body);
 
+    if (b.action === "star") return patch({ starred: b.value === true });
     if (b.action === "restore") {
       if (!f.trashed) return { id: f.id, unchanged: true };
       return patch({ trashed: false });
@@ -298,7 +380,7 @@ export async function manageDrive(env, req, drive) {
       throw new Fail("عملیات نامعتبر است.");
     if (isRoot)
       throw new Fail("پوشهٔ اصلی کتابخانه را نمی‌توان جابه‌جا کرد.");
-    if (!f.parents.includes(b.source))
+    if (!f.parents?.includes(b.source))
       throw new Fail("مبدأ تغییر کرده است؛ فهرست را بازخوانی کنید.");
     const dest = await writableFolder(b.destination);
     if (f.id === dest.id) throw new Fail("پوشه را نمی‌توان داخل خودش برد.");
@@ -331,7 +413,11 @@ export async function manageDrive(env, req, drive) {
 
   try {
     const q = new URL(req.url).searchParams;
-    if (req.method === "GET") return json(await list(q));
+    if (req.method === "GET") {
+      if (q.get("view") === "thumb") return await thumbnail(q);
+      if (q.get("view") === "content") return await content(q);
+      return json(await list(q));
+    }
     if (req.method !== "POST") return json({ error: "Method" }, 405);
     if (q.get("upload") === "chunk") return json(await relayChunk());
     const body = await req.json().catch(() => null);
