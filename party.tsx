@@ -354,6 +354,20 @@ const endings = (kit: Kit): Record<string, [string, string]> => {
 
 /* -------------------------------------------------------------------- room */
 
+/** A player error stays inside the player; chat and the room keep working. */
+class PlayerGuard extends React.Component<{ message: string; retry: string; children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    return this.state.failed ? (
+      <div className="party-wait" role="alert">
+        <p>{this.props.message}</p>
+        <button onClick={() => this.setState({ failed: false })}>{this.props.retry}</button>
+      </div>
+    ) : this.props.children;
+  }
+}
+
 function Avatar({ room, pid, name }: { room: string; pid: string; name: string }) {
   const [bad, setBad] = state(false);
   const hue = parseInt(pid.slice(0, 4), 16) % 360;
@@ -611,6 +625,7 @@ function Room({ kit, id, onEnd }: { kit: Kit; id: string; onEnd: (reason: string
     <div className="party-room" dir={kit.lang === "en" ? "ltr" : "rtl"}>
       <div className="party-bar">
         <div className="party-title">
+          {media.cover && <img src={media.cover} alt="" />}
           <i className={connected ? "on" : ""} />
           <div>
             <h1 dir="auto">{media.title}</h1>
@@ -628,7 +643,7 @@ function Room({ kit, id, onEnd }: { kit: Kit; id: string; onEnd: (reason: string
 
       <div className="party-main">
         <section className="party-video" data-party-media={media.id}>
-          {file && show ? <Watch key={file.id} s={show} m={file} list={list} party={link} />
+          {file && show ? <PlayerGuard key={file.id} message={t("پخش‌کننده خطا داد.", "The player hit an error.", "حدث خطأ في المشغل.")} retry={t("تلاش دوباره", "Try again", "أعد المحاولة")}><Watch s={show} m={file} list={list} party={link} /></PlayerGuard>
             : <div className="party-wait">{t("در حال آماده‌سازی ویدیو…", "Preparing video…", "جارٍ تجهيز الفيديو…")}</div>}
           <div className="party-reactions" dir="ltr">
             {["❤️", "😂", "😮", "😢", "🔥", "👏"].map((e) => (

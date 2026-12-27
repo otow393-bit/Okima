@@ -114,3 +114,31 @@
   .party-mine{flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:reduce){.party-floats span{animation-duration:.1s}}
+
+/* Room layout: title card, framed player, docked reactions, side chat. */
+.party-room{padding-top:8px;gap:14px}
+.party-bar{background:var(--glass,#100d11df);border:var(--edge,1px solid #ffffff19);border-radius:18px;padding:10px 14px}
+.party-title img{width:44px;height:62px;object-fit:cover;border-radius:9px;flex:none}
+.party-title h1{font-size:19px;font-weight:700;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.party-main{grid-template-columns:minmax(0,1fr) minmax(300px,380px)}
+.party-video>:first-child{border-radius:18px;min-width:0}
+.party-reactions{justify-self:center;background:var(--glass,#100d11df);border:var(--edge,1px solid #ffffff19);border-radius:999px;padding:5px 8px;gap:2px}
+.party-room .party-reactions button{border:0;background:none;min-width:44px;min-height:44px;transition:transform .15s}
+.party-room .party-reactions button:hover{background:#ffffff14;transform:scale(1.15)}
+.party-room button:focus-visible,.party-room a:focus-visible,.party-room input:focus-visible{outline:2px solid var(--accent,#ff3449);outline-offset:2px}
+.party-side{position:sticky;top:12px;height:calc(100dvh - 130px);border-radius:18px}
+.party-tabs{gap:4px;padding:6px}
+.party-room .party-tabs button{border:0;border-radius:11px;min-height:40px;opacity:.65}
+.party-room .party-tabs button[aria-selected="true"]{background:#ff344926;opacity:1}
+.party-feed article p{padding:7px 12px;line-height:1.8;font-size:14px}
+.party-compose{padding:12px}
+.party-compose input:where(:not([type=checkbox])),.party-compose button.primary{border-radius:999px}
+@media(max-width:920px){
+  .party-main{grid-template-columns:minmax(0,1fr)}
+  .party-side{position:static;height:60dvh}
+}
+@media(max-width:560px){
+  .party-title img{width:36px;height:50px}
+  .party-bar .party-actions{width:100%}
+}
+@media(prefers-reduced-motion:reduce){.party-room .party-reactions button{transition:none}}

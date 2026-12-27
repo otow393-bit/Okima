@@ -1139,7 +1139,7 @@ function Watch({ s, m, list, party }: { s: Row; m: Row; list: Row[]; party?: Par
       );
       return;
     }
-    shakaRef.current?.setTextTrackVisibility(false);
+    shakaRef.current?.selectTextTrack(null);
     setEmbeddedId(-1);
     subFile.current = file;
     setCues(valid);
@@ -1266,7 +1266,8 @@ function Watch({ s, m, list, party }: { s: Row; m: Row; list: Row[]; party?: Par
           const textTracks=sh.getTextTracks();
           setEmbedded(textTracks);
           const preferredText=textTracks.find((x:any)=>me.profile.sub==="embedded:"+x.language);
-          if(preferredText){sh.selectTextTrack(preferredText);sh.setTextTrackVisibility(true);setEmbeddedId(preferredText.id);}
+          sh.selectTextTrack(preferredText??null);
+          if(preferredText)setEmbeddedId(preferredText.id);
           sh.addEventListener("error", (e: any) => { if (live && e.detail?.severity === 2) fail(true); });
           return;
         } catch (e) {
@@ -1543,7 +1544,9 @@ function Watch({ s, m, list, party }: { s: Row; m: Row; list: Row[]; party?: Par
     if (view.position) setPosition(view.position);
     if (view.offset != null) setOffset(view.offset);
     if (view.subOn != null) enable(view.subOn);
-    shakaRef.current?.setTextTrackVisibility(view.subOn !== false && view.sub?.type === "embedded");
+    // Shaka 5 has no setTextTrackVisibility: selecting a track shows it, null hides it.
+    shakaRef.current?.selectTextTrack(view.subOn !== false && view.sub?.type === "embedded"
+      ? embedded.find((x: any) => (x.language || x.label) === view.sub!.value) ?? null : null);
     if (view.quality != null && !party!.ownQuality && engine?.levels.length) {
       const i = engine.levels.findIndex((l) => String(l.height) === view.quality);
       if (engine.currentLevel !== i) { engine.currentLevel = i; setLevel(i); }
@@ -1564,11 +1567,10 @@ function Watch({ s, m, list, party }: { s: Row; m: Row; list: Row[]; party?: Par
     const track = view.sub!.type === "embedded" ? embedded.find((x: any) => (x.language || x.label) === view.sub!.value) : null;
     if (view.sub!.type === "embedded" && !track) return; // the video is still loading
     subKey.current = want;
-    if (view.sub!.type === "off") { clear(); shakaRef.current?.setTextTrackVisibility(false); setEmbeddedId(-1); }
+    if (view.sub!.type === "off") { clear(); shakaRef.current?.selectTextTrack(null); setEmbeddedId(-1); }
     else if (track) {
       clear();
-      shakaRef.current.selectTextTrack(track);
-      shakaRef.current.setTextTrackVisibility(view.subOn !== false);
+      shakaRef.current.selectTextTrack(view.subOn !== false ? track : null);
       setEmbeddedId(track.id);
     } else if (view.sub!.type === "server") {
       const i = subs.findIndex((x: Row) => x.id === view.sub!.value);
@@ -1577,7 +1579,7 @@ function Watch({ s, m, list, party }: { s: Row; m: Row; list: Row[]; party?: Par
       void party!.fetchSub().then((shared) => {
         if (subKey.current !== want) return;
         subController.current?.abort();
-        shakaRef.current?.setTextTrackVisibility(false);
+        shakaRef.current?.selectTextTrack(null);
         setEmbeddedId(-1);
         subFile.current = null;
         setCues(shared.cues);
@@ -1798,8 +1800,8 @@ function Watch({ s, m, list, party }: { s: Row; m: Row; list: Row[]; party?: Par
                   const shared = embeddedId === track.id ? { type: "off", value: "" } : { type: "embedded", value: String(track.language || track.label) };
                   subKey.current = shared.type + ":" + shared.value;
                   party?.publish({ sub: shared, subOn: true });
-                  if (embeddedId === track.id) { player.setTextTrackVisibility(false); setEmbeddedId(-1); }
-                  else { prefer("sub","embedded:"+track.language);player.selectTextTrack(track); player.setTextTrackVisibility(true); setEmbeddedId(track.id); }
+                  if (embeddedId === track.id) { player.selectTextTrack(null); setEmbeddedId(-1); }
+                  else { prefer("sub","embedded:"+track.language);player.selectTextTrack(track); setEmbeddedId(track.id); }
                 }}>{track.label || track.language || subLabel} · MKV</button>
               ))}
               {subs.map((x: Row, i: number) => (
@@ -1841,7 +1843,7 @@ function Watch({ s, m, list, party }: { s: Row; m: Row; list: Row[]; party?: Par
               {subName && (
                 <div className="setting">
                   <bdi>{subName}</bdi>
-                  <button onClick={() => {enable(!subActive);party?.publish({subOn:!subActive});shakaRef.current?.setTextTrackVisibility(!subActive&&embeddedId>=0);prefer("sub",subActive?"":String(subs.find((_:Row,i:number)=>subName.endsWith(" "+(i+1)+".vtt"))?.version||""));}}>
+                  <button onClick={() => {enable(!subActive);party?.publish({subOn:!subActive});shakaRef.current?.selectTextTrack(!subActive?embedded.find((x:any)=>x.id===embeddedId)??null:null);prefer("sub",subActive?"":String(subs.find((_:Row,i:number)=>subName.endsWith(" "+(i+1)+".vtt"))?.version||""));}}>
                     {subActive
                       ? t("خاموش کردن", "Disable", "إيقاف")
                       : t("فعال کردن", "Enable", "تشغيل")}
