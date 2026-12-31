@@ -45,6 +45,13 @@ export function usePartySync(ref: React.RefObject<HTMLVideoElement | null>, part
   const [blocked, setBlocked] = state(false);
   const engine = useMemo(() => {
     let lastHard = 0, holdUntil = 0, seekTimer = 0, ownPause = false;
+    let loadingAt = 0, steadyAt = 0, jumpedAt = 0, jumps = 0, lead = 0.15, nudging = false;
+    const speed = (v: HTMLVideoElement, value: number) => { if (Math.abs(v.playbackRate - value) > 0.001) v.playbackRate = value; };
+    const ahead = (v: HTMLVideoElement) => {
+      for (let i = 0; i < v.buffered.length; i++)
+        if (v.buffered.start(i) <= v.currentTime + 0.1 && v.buffered.end(i) > v.currentTime) return v.buffered.end(i) - v.currentTime;
+      return 0;
+    };
     const target = (p: PartyLink, v: HTMLVideoElement) => {
       const at = positionAt(p.play, p.now());
       return Number.isFinite(v.duration) ? Math.min(at, v.duration) : at;
@@ -58,18 +65,38 @@ export function usePartySync(ref: React.RefObject<HTMLVideoElement | null>, part
       if (!wantsPlay(p, v)) {
         if (!v.paused) { ownPause = true; v.pause(); }
         if (Math.abs(drift) > 0.35 && !v.seeking) v.currentTime = goal;
-        v.playbackRate = p.play.rate;
+        loadingAt = jumpedAt = 0;
+        speed(v, p.play.rate);
         return;
       }
       if (v.paused && !v.ended)
         v.play().then(() => setBlocked(false)).catch((e) => { if (e?.name === "NotAllowedError") setBlocked(true); });
-      // Large gaps jump; small ones are closed by a gentle change of speed.
-      // Hard jumps are spaced out so a slow connection is not restarted forever.
-      if (Math.abs(drift) > (force ? 0.8 : 2) && !v.seeking && (force || Date.now() - lastHard > 5000)) {
-        lastHard = Date.now();
-        v.currentTime = goal + (v.paused ? 0 : 0.15);
-        v.playbackRate = p.play.rate;
-      } else v.playbackRate = p.play.rate * (Math.abs(drift) > 0.35 && Math.abs(drift) <= 2 ? (drift > 0 ? 0.94 : 1.06) : 1);
+      const now = Date.now(), gap = Math.abs(drift);
+      // A loading video is left alone: seeking it again only restarts the download.
+      if (v.seeking || v.readyState < 3) {
+        loadingAt ||= now;
+        if (!force && now - loadingAt < 15000) return speed(v, p.play.rate);
+      } else {
+        // How long the last jump took to load tells how far ahead to aim next time.
+        if (jumpedAt) lead = Math.min(4, Math.max(0.15, (now - jumpedAt) / 1000));
+        if (loadingAt) steadyAt = now + 3000;
+        loadingAt = jumpedAt = 0;
+        if (!force && now < steadyAt) return speed(v, p.play.rate);
+      }
+      // Only large gaps jump, and repeated jumps are spaced further and further apart.
+      const wait = Math.min(60000, 5000 * 2 ** Math.max(0, jumps - 1));
+      if (gap > (force ? 0.8 : 4) && !v.seeking && (force || now - lastHard > wait)) {
+        lastHard = jumpedAt = now;
+        if (!force) jumps++;
+        v.currentTime = goal + (v.paused ? 0 : lead * p.play.rate);
+        return speed(v, p.play.rate);
+      }
+      if (gap < 0.2) nudging = false;
+      else if (gap > 0.6) nudging = true;
+      if (gap < 1 && now - lastHard > 30000) jumps = 0;
+      // Speeding up with an almost empty buffer would stall the player.
+      const factor = !nudging ? 1 : drift > 0 ? (gap > 2 ? 0.92 : 0.95) : ahead(v) > 3 ? (gap > 2 ? 1.08 : 1.05) : 1;
+      speed(v, p.play.rate * factor);
     };
     const command = (type: string, pos?: number) => {
       const p = partyRef.current, v = ref.current;
@@ -145,7 +172,7 @@ export function usePartySync(ref: React.RefObject<HTMLVideoElement | null>, part
     if (wait <= 0) return;
     const timer = window.setTimeout(() => engine.apply(true), wait + 30);
     return () => window.clearTimeout(timer);
-  }, [play, connected]);
+  }, [play?.playing, play?.pos, play?.at, play?.rate, play?.ended, connected]);
   return Object.assign(engine, { blocked });
 }
 
@@ -392,6 +419,7 @@ function useRoom(id: string, joined: boolean, onEnd: (reason: string) => void, n
     [event, setEvent] = state<Row | null>(null);
   const socket = useRef<WebSocket | null>(null),
     offset = useRef(0),
+    clockBest = useRef({ rtt: Infinity, at: 0 }),
     pid = useRef(""),
     viewPatch = useRef<View>({}),
     viewTimer = useRef(0),
@@ -413,13 +441,20 @@ function useRoom(id: string, joined: boolean, onEnd: (reason: string) => void, n
           attempts = 0;
           lastPong = Date.now();
           offset.current = m.now - Date.now();
+          clockBest.current = { rtt: Infinity, at: 0 };
           pid.current = m.you.pid;
           media.current = m.room.media.id;
           setYou(m.you); setRoom(m.room); setChat(m.chat); setConnected(true);
-          ws.send(JSON.stringify({ t: "ping", c: Date.now() }));
+          // A few early samples, taken before the video download fills the line.
+          for (const delay of [0, 700, 1500]) window.setTimeout(() => send({ t: "ping", c: Date.now() }), delay);
         } else if (m.t === "pong") {
           lastPong = Date.now();
-          offset.current = m.s - (m.c + Date.now()) / 2;
+          const rtt = Date.now() - m.c, best = clockBest.current, old = Date.now() - best.at > 120000;
+          // A delayed reply would shift the room clock and make the video jump.
+          if (old || rtt <= best.rtt * 1.25 + 40) {
+            offset.current = m.s - (m.c + Date.now()) / 2;
+            clockBest.current = { rtt: old ? rtt : Math.min(best.rtt, rtt), at: Date.now() };
+          }
         } else if (m.t === "state") {
           if (m.media === media.current) setRoom((r) => r && { ...r, play: m.play });
           if (m.action && m.by !== pid.current) setEvent({ ...m, key: Math.random() });

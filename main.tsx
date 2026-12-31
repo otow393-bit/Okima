@@ -1574,7 +1574,7 @@ function Watch({ s, m, list, party }: { s: Row; m: Row; list: Row[]; party?: Par
       ? embedded.find((x: any) => (x.language || x.label) === view.sub!.value) ?? null : null);
     if (view.quality != null && !party!.ownQuality && engine?.levels.length) {
       const i = engine.levels.findIndex((l) => String(l.height) === view.quality);
-      if (engine.currentLevel !== i) { engine.currentLevel = i; setLevel(i); }
+      if (engine.currentLevel !== i) { engine.nextLevel = i; setLevel(i); }
     }
     if (view.audio) {
       const native = Array.from((ref.current as any)?.audioTracks || []) as any[];
